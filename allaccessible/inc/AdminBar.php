@@ -420,6 +420,10 @@ JS;
             }
         }
 
+        if (is_numeric($score) && class_exists('AllAccessible_ReviewNudge')) {
+            AllAccessible_ReviewNudge::mark_moment('first_scored_scan');
+        }
+
         wp_send_json_success(array(
             'status'      => $job_status,
             'pagesDone'   => $pages_done,

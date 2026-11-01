@@ -30,6 +30,7 @@ class AllAccessible_OnboardingWizard {
     private function __construct() {
         add_action('admin_menu', array($this, 'register_wizard_page'));
         add_action('admin_enqueue_scripts', array($this, 'enqueue_assets'));
+        add_filter('admin_title', array($this, 'filter_admin_title'), 10, 2);
         add_action('wp_ajax_aacb_complete_wizard', array($this, 'ajax_complete_wizard'));
         add_action('wp_ajax_aacb_skip_wizard', array($this, 'ajax_skip_wizard'));
         add_action('wp_ajax_aacb_wizard_add_site', array($this, 'ajax_add_site'));
@@ -51,11 +52,23 @@ class AllAccessible_OnboardingWizard {
     }
 
     /**
+     * Hidden submenu pages (parent null) get no menu title, so WordPress
+     * renders an empty <title>. Give the wizard a real one.
+     */
+    public function filter_admin_title($admin_title, $title) {
+        if (sanitize_key(wp_unslash($_GET['page'] ?? '')) === 'allaccessible-wizard') {
+            /* translators: 1: page title, 2: site name */
+            return sprintf(__('%1$s ‹ %2$s — WordPress', 'allaccessible'), __('AllAccessible Setup', 'allaccessible'), get_bloginfo('name'));
+        }
+        return $admin_title;
+    }
+
+    /**
      * Enqueue CSS and JS for wizard page
      */
     public function enqueue_assets($hook) {
         // Check if we're on the wizard page
-        if (!isset($_GET['page']) || $_GET['page'] !== 'allaccessible-wizard') {
+        if (sanitize_key(wp_unslash($_GET['page'] ?? '')) !== 'allaccessible-wizard') {
             return;
         }
 
@@ -345,6 +358,9 @@ class AllAccessible_OnboardingWizard {
                                     );
                                     ?>
                                 </p>
+                                <p style="font-size:11.5px; color: var(--aacx-text-muted); margin: 6px 0 0;">
+                                    <?php esc_html_e('Connected sites send anonymous plugin error reports (plugin version + account ID) so we can fix problems quickly. You can switch this off any time under Account → Advanced.', 'allaccessible'); ?>
+                                </p>
 
                                 <!-- Skip-for-now (tertiary text link) -->
                                 <p style="text-align: center; margin: var(--aacx-space-3) 0 0;">
@@ -373,26 +389,26 @@ class AllAccessible_OnboardingWizard {
                                     <div style="display:flex; gap: var(--aacx-space-6); flex-wrap: wrap;">
                                         <div>
                                             <p style="font-size: 28px; font-weight: 800; margin: 0; line-height: 1; letter-spacing: -0.02em; color:#fff; text-shadow: 0 2px 4px rgba(0,0,0,0.1);">
-                                                220M<span style="font-size:0.6em; opacity:0.85;">+</span>
-                                            </p>
-                                            <p style="font-size: 10.5px; color: rgba(255,255,255,0.85); margin: 4px 0 0; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 600;">
-                                                <?php esc_html_e('Interactions / month', 'allaccessible'); ?>
-                                            </p>
-                                        </div>
-                                        <div>
-                                            <p style="font-size: 28px; font-weight: 800; margin: 0; line-height: 1; letter-spacing: -0.02em; color:#fff; text-shadow: 0 2px 4px rgba(0,0,0,0.1);">
-                                                8.2<span style="font-size:0.7em; opacity:0.85;">M</span>
-                                            </p>
-                                            <p style="font-size: 10.5px; color: rgba(255,255,255,0.85); margin: 4px 0 0; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 600;">
-                                                <?php esc_html_e('Visitors served / month', 'allaccessible'); ?>
-                                            </p>
-                                        </div>
-                                        <div>
-                                            <p style="font-size: 28px; font-weight: 800; margin: 0; line-height: 1; letter-spacing: -0.02em; color:#fff; text-shadow: 0 2px 4px rgba(0,0,0,0.1);">
                                                 5<span style="font-size:0.55em; opacity:0.85; margin-left:4px;">yrs</span>
                                             </p>
                                             <p style="font-size: 10.5px; color: rgba(255,255,255,0.85); margin: 4px 0 0; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 600;">
-                                                <?php esc_html_e('Protecting WordPress', 'allaccessible'); ?>
+                                                <?php esc_html_e('On WordPress', 'allaccessible'); ?>
+                                            </p>
+                                        </div>
+                                        <div>
+                                            <p style="font-size: 28px; font-weight: 800; margin: 0; line-height: 1; letter-spacing: -0.02em; color:#fff; text-shadow: 0 2px 4px rgba(0,0,0,0.1);">
+                                                5.0<span style="font-size:0.6em; opacity:0.85;">★</span>
+                                            </p>
+                                            <p style="font-size: 10.5px; color: rgba(255,255,255,0.85); margin: 4px 0 0; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 600;">
+                                                <?php esc_html_e('WordPress.org rating', 'allaccessible'); ?>
+                                            </p>
+                                        </div>
+                                        <div>
+                                            <p style="font-size: 28px; font-weight: 800; margin: 0; line-height: 1; letter-spacing: -0.02em; color:#fff; text-shadow: 0 2px 4px rgba(0,0,0,0.1);">
+                                                23
+                                            </p>
+                                            <p style="font-size: 10.5px; color: rgba(255,255,255,0.85); margin: 4px 0 0; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 600;">
+                                                <?php esc_html_e('Widget languages', 'allaccessible'); ?>
                                             </p>
                                         </div>
                                     </div>
@@ -400,7 +416,7 @@ class AllAccessible_OnboardingWizard {
                                         <span style="font-size:11px; font-weight:700; padding: 5px 10px; border-radius: 6px; background: rgba(255,255,255,0.18); color:#fff; backdrop-filter: blur(4px); border: 1px solid rgba(255,255,255,0.2);"><?php esc_html_e('WCAG 2.2', 'allaccessible'); ?></span>
                                         <span style="font-size:11px; font-weight:700; padding: 5px 10px; border-radius: 6px; background: rgba(255,255,255,0.18); color:#fff; backdrop-filter: blur(4px); border: 1px solid rgba(255,255,255,0.2);"><?php esc_html_e('ADA', 'allaccessible'); ?></span>
                                         <span style="font-size:11px; font-weight:700; padding: 5px 10px; border-radius: 6px; background: rgba(255,255,255,0.18); color:#fff; backdrop-filter: blur(4px); border: 1px solid rgba(255,255,255,0.2);"><?php esc_html_e('Section 508', 'allaccessible'); ?></span>
-                                        <span style="font-size:11px; font-weight:700; padding: 5px 10px; border-radius: 6px; background: rgba(255,255,255,0.18); color:#fff; backdrop-filter: blur(4px); border: 1px solid rgba(255,255,255,0.2);"><?php esc_html_e('EAA 2025', 'allaccessible'); ?></span>
+                                        <span style="font-size:11px; font-weight:700; padding: 5px 10px; border-radius: 6px; background: rgba(255,255,255,0.18); color:#fff; backdrop-filter: blur(4px); border: 1px solid rgba(255,255,255,0.2);"><?php esc_html_e('EN 301 549', 'allaccessible'); ?></span>
                                     </div>
                                 </div>
                             </div>

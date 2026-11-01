@@ -82,25 +82,8 @@ class AllAccessible_EditorMetaBox {
             array(),
             aacb_asset_ver('admin-v2.css')
         );
-
-        wp_enqueue_script(
-            'allaccessible-editor-metabox',
-            AACB_JS . 'js/editor-metabox.js',
-            array('jquery'),
-            aacb_asset_ver('js/editor-metabox.js'),
-            true
-        );
-
-        wp_localize_script('allaccessible-editor-metabox', 'aacbEditorMeta', array(
-            'nonce' => wp_create_nonce('wp_rest'),
-            'post_id' => get_the_ID(),
-            'labels' => array(
-                'loading' => __('Loading score...', 'allaccessible'),
-                'error' => __('Error loading score', 'allaccessible'),
-                'rescan_success' => __('Rescan initiated successfully', 'allaccessible'),
-                'rescan_error' => __('Error initiating rescan', 'allaccessible'),
-            ),
-        ));
+        
+        // render_meta_box(); no separate JS asset is needed here.
     }
 
     /**
@@ -148,23 +131,31 @@ class AllAccessible_EditorMetaBox {
             <div class="aacb-metabox-wrapper allaccessible-admin aacx-v2">
                 <div class="aacx-v2__banner aacx-v2__banner--warn">
                     <div>
-                        <strong><?php _e('Score unavailable', 'allaccessible'); ?></strong>
+                        <strong><?php _e('Couldn\'t reach AllAccessible', 'allaccessible'); ?></strong>
                         <p style="font-size: var(--aacx-text-xs); margin-top: var(--aacx-space-1);">
-                            <?php _e('Could not load this page\'s accessibility score. Try refreshing the editor.', 'allaccessible'); ?>
+                            <?php _e('This page\'s score could not be loaded right now. Your site and widget are unaffected.', 'allaccessible'); ?>
                         </p>
                     </div>
+                </div>
+                <div class="aacb-actions" style="margin-top: var(--aacx-space-2);">
+                    <a href="<?php echo esc_url(add_query_arg(array())); ?>" class="aacx-v2__btn aacx-v2__btn--secondary" style="width:100%;">
+                        <?php _e('Try again', 'allaccessible'); ?>
+                    </a>
                 </div>
             </div>
             <?php
             return;
         }
 
-        $score        = isset($audit['overall_score']) ? (int) $audit['overall_score'] : null;
+        $score        = isset($audit['overall_score']) && is_numeric($audit['overall_score']) ? (int) $audit['overall_score'] : null;
         $issues       = is_array($audit['issues'] ?? null) ? $audit['issues'] : array();
         $total_issues = (int) ($audit['total_issues'] ?? 0);
         $last_scan    = isset($audit['last_scan']) ? (string) $audit['last_scan'] : '';
         $data_source  = (string) ($audit['data_source'] ?? 'none');
         $audit_status = (string) ($audit['audit_status'] ?? 'never');
+        // The page itself has never been scanned when the API had to fall back
+        // to the site aggregate or reports no audit for it.
+        $needs_first_scan = ($score === null) || ($audit_status === 'never') || ($data_source === 'site');
         $breakdown        = is_array($audit['score_breakdown'] ?? null) ? $audit['score_breakdown'] : array();
         $score_raw        = isset($breakdown['raw'])               ? (int) $breakdown['raw']               : null;
         $score_potential  = isset($breakdown['potential'])         ? (int) $breakdown['potential']         : null;
@@ -382,8 +373,9 @@ class AllAccessible_EditorMetaBox {
                 </div>
             <?php endif; ?>
 
-            <!-- 6. Primary CTA — full audit -->
+            <!-- 6. Primary CTA — full audit (scanned) or first scan (never scanned) -->
             <div class="aacb-actions" style="display:flex;flex-direction:column;gap:var(--aacx-space-2);">
+                <?php if ($score !== null) : ?>
                 <a href="<?php echo esc_url($score_deeplink !== '' ? $score_deeplink : $deeplink); ?>"
                    target="_blank"
                    rel="noopener"
@@ -392,12 +384,13 @@ class AllAccessible_EditorMetaBox {
                     <?php _e('View full report', 'allaccessible'); ?>
                     <span aria-hidden="true">↗</span>
                 </a>
+                <?php endif; ?>
                 <button type="button"
-                        class="aacx-v2__btn aacx-v2__btn--secondary aacb-metabox-rescan"
+                        class="aacx-v2__btn <?php echo $needs_first_scan ? 'aacx-v2__btn--primary aacb-metabox-rescan aacb-metabox-rescan--first' : 'aacx-v2__btn--secondary aacb-metabox-rescan'; ?>"
                         data-post-url="<?php echo esc_attr((string) get_permalink($post->ID)); ?>"
                         data-post-id="<?php echo esc_attr((int) $post->ID); ?>"
                         style="width: 100%;">
-                    <?php _e('Rescan this page', 'allaccessible'); ?>
+                    <?php echo $needs_first_scan ? esc_html__('Scan this page now', 'allaccessible') : esc_html__('Rescan this page', 'allaccessible'); ?>
                 </button>
             </div>
 

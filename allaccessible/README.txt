@@ -6,7 +6,7 @@ Tags: accessibility, wcag, ada, accessibility widget, eaa
 Requires at least: 5.5
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 2.1.7
+Stable tag: 2.1.8
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -16,7 +16,7 @@ Agentic AI accessibility tools for WordPress: auto-fix alt text, ARIA & HTML for
 
 **AllAccessible is the WordPress-native accessibility plugin.** Unlike overlay-only widgets, AllAccessible brings accessibility right into your WordPress workflow: a per-page accessibility score in the post editor, an accessibility column on your Posts and Pages lists, unlimited AI-written alt text and agentic AI fixes on every paid plan, and human-in-the-loop approval before anything goes live.
 
-Built over 5+ years and trusted on thousands of websites, AllAccessible powers **220 million+ accessibility interactions every month** — robust, scalable infrastructure behind a simple WordPress experience.
+Built over 5+ years on WordPress and rated 5.0 on WordPress.org, AllAccessible pairs a visitor widget with scans, scores and approved fixes inside wp-admin.
 
 The free version installs in seconds and adds a fully customizable accessibility widget — letting every visitor control content, color, orientation, and design. Premium plans unlock **AllAccessible AI**: human-in-the-loop agentic remediation that checks your pages against WCAG success criteria, drafts suggested fixes, and applies them only after your approval. No black-box overlay. You stay in control.
 
@@ -28,11 +28,11 @@ The free version installs in seconds and adds a fully customizable accessibility
 * **Real audits, real scores** — per-page and site-wide scoring against WCAG success criteria, not a badge with nothing behind it.
 * **Scan any page on demand** — trigger a fresh accessibility check from the editor or admin bar.
 
-= Proven at scale =
+= Built for WordPress =
 
 * **5+ years** building accessibility tooling for the web
-* **Thousands of websites** running AllAccessible today
-* **220 million+ accessibility interactions every month** across the sites we serve
+* **Native wp-admin experience**: scores in the editor, a column on your Posts list, scans from the admin bar
+* **Approve before anything ships**: every agentic fix is reviewed by you and can be reverted in one click
 
 Boost your website's accessibility with AllAccessible's extensive features:
 
@@ -249,6 +249,14 @@ The free accessibility widget runs entirely in the visitor's browser and adjusts
 * Trust Center: https://www.allaccessible.org/trust-center
 
 == Changelog ==
+
+= 2.1.8 =
+* Your widget keeps working as the free widget if the plugin's account link ever goes stale, instead of disappearing. Reconnect from Account at any time.
+* Editor panel: pages that have never been scanned now offer "Scan this page now"; a service hiccup says so plainly and offers Try again.
+* Widget Customizer: new "Hide the widget button on phones" option, and the icon picker shows every icon as a tile.
+* Setup wizard shows a proper page title and refreshed copy.
+* Agentic fixes: the dashboard and plugin now show whether approved fixes have reached your site, and approving a fix takes you straight to the Approved tab with confirmation.
+* Removed an unused editor script.
 
 = 2.1.7 =
 * The Agentic Fixes summary on your WordPress dashboard no longer stalls page loads when our service is slow to respond. The plugin shows the last known numbers and retries in the background.

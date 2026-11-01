@@ -14,6 +14,7 @@ final class AllAccessible_ReviewNudge {
     const MIN_AGE_DAYS   = 14;
     const SNOOZE_DAYS    = 14;
     const AJAX_ACTION    = 'aacb_review_nudge_action';
+    const MOMENT_OPT     = 'aacb_review_moment'; // ['kind'=>..., 'at'=>ts] of the first "it worked" moment
 
     public static function register() {
         add_action('admin_init', array(__CLASS__, 'stamp_first_seen'));
@@ -28,27 +29,44 @@ final class AllAccessible_ReviewNudge {
     }
 
     /**
+     * Record the first moment the plugin visibly did something for this site
+     * (first approved fix applied, first scan that returned a score). The
+     * nudge then shows on the next AllAccessible page regardless of install
+     * age. Stamped once; later calls are no-ops.
+     */
+    public static function mark_moment(string $kind): void {
+        if (get_option(self::MOMENT_OPT)) return;
+        update_option(self::MOMENT_OPT, array('kind' => sanitize_key($kind), 'at' => time()), false);
+    }
+
+    /**
      * Should the nudge show right now?
      */
     private static function should_show(): bool {
         if (!current_user_can('manage_options')) return false;
+
+        // Screen gate first — only AllAccessible pages + Plugins + Dashboard.
+        // Checked before any option reads so unrelated admin pages don't
+        // pay for three non-autoloaded option queries.
+        $screen = function_exists('get_current_screen') ? get_current_screen() : null;
+        $id = $screen ? (string) $screen->id : '';
+        $allowed = (strpos($id, 'allaccessible') !== false)
+            || in_array($id, array('plugins', 'dashboard'), true);
+        if (!$allowed) return false;
 
         // State check: done forever, or snoozed into the future.
         $state = get_option(self::OPTION, array());
         if (!empty($state['done'])) return false;
         if (!empty($state['snooze_until']) && time() < (int) $state['snooze_until']) return false;
 
-        // Age gate.
-        $first = (int) get_option(self::FIRST_SEEN_OPT, 0);
-        if ($first === 0) return false; // not stamped yet
-        if (time() - $first < self::MIN_AGE_DAYS * DAY_IN_SECONDS) return false;
-
-        // Screen gate — only AllAccessible pages + Plugins + Dashboard.
-        $screen = function_exists('get_current_screen') ? get_current_screen() : null;
-        $id = $screen ? (string) $screen->id : '';
-        $allowed = (strpos($id, 'allaccessible') !== false)
-            || in_array($id, array('plugins', 'dashboard'), true);
-        if (!$allowed) return false;
+        // Age gate, unless the plugin has already delivered a visible win
+        // (first approved fix / first scored scan) — then ask right away.
+        $moment = get_option(self::MOMENT_OPT);
+        if (empty($moment['at'])) {
+            $first = (int) get_option(self::FIRST_SEEN_OPT, 0);
+            if ($first === 0) return false; // not stamped yet
+            if (time() - $first < self::MIN_AGE_DAYS * DAY_IN_SECONDS) return false;
+        }
 
         return true;
     }
@@ -209,6 +227,8 @@ final class AllAccessible_ReviewNudge {
                 // the user still has a step-2 action to take.
                 $state['sentiment'] = sanitize_key($_POST['sentiment'] ?? '');
                 $state['sentiment_at'] = time();
+                $moment = get_option(self::MOMENT_OPT);
+                $state['moment_kind'] = is_array($moment) ? ($moment['kind'] ?? '') : '';
                 break;
 
             case 'review':   // clicked the wp.org review link

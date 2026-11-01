@@ -2,8 +2,8 @@
 /**
 Plugin Name: AllAccessible
 Plugin URI: https://www.allaccessible.org/platform/wordpress/
-Description: Unlock true digital accessibility with AllAccessible - a comprehensive WordPress plugin driving your website towards WCAG/ADA compliance. Empower your users with a fully customizable accessibility widget, plus agentic AI remediation that auto-suggests fixes for your team to approve.
-Version: 2.1.7
+Description: Accessibility for WordPress that lands in your pages. A customizable visitor widget on every plan, plus AllAccessible agents that scan your site, draft WCAG fixes, and apply them only after you approve.
+Version: 2.1.8
 Requires at least: 5.5
 Tested up to: 7.1
 Requires PHP: 7.4
@@ -294,6 +294,9 @@ function aacb_approve_manifest_ajax() {
     if (is_wp_error($result)) {
         wp_send_json_error($result->get_error_message(), 400);
     }
+    if (class_exists('AllAccessible_ReviewNudge')) {
+        AllAccessible_ReviewNudge::mark_moment('first_fix_approved');
+    }
     wp_send_json_success($result);
 }
 add_action('wp_ajax_aacb_approve_manifest', 'aacb_approve_manifest_ajax');
@@ -357,6 +360,11 @@ function aacb_bulk_approve_manifests_ajax() {
             'request'     => array('site_id' => $site_id, 'manifest_ids' => $ids),
         );
         wp_send_json_error($payload, 400);
+    }
+    // Partial success still counts: the server reports approvedCount for
+    // the rows it actually approved (others land in `skipped`).
+    if (is_array($result) && (int) ($result['approvedCount'] ?? 0) > 0 && class_exists('AllAccessible_ReviewNudge')) {
+        AllAccessible_ReviewNudge::mark_moment('first_fix_approved');
     }
     wp_send_json_success($result);
 }

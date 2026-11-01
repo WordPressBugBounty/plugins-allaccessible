@@ -227,4 +227,25 @@ final class AllAccessible_AgenticFixes_Labels {
         $k = is_string($key) ? $key : '';
         return isset($map[$k]) ? $map[$k] : '';
     }
+
+    /** Live-state copy shared by tabs, card footers and the health strip. */
+    public static function live_state(): array {
+        return array(
+            'tab_approved'   => __('Approved', 'allaccessible'),
+            'badge_waiting'  => __('Approved · applies on next page load', 'allaccessible'),
+            'badge_live'     => __('Approved · your site is receiving fixes', 'allaccessible'),
+            'verify'         => __('Verify on your site', 'allaccessible'),
+            'verify_new_tab' => __('(opens in a new tab)', 'allaccessible'),
+            'verify_hint'    => __('Most fixes don\'t change how the page looks.', 'allaccessible'),
+            /* translators: %s: minutes since last delivery */
+            'strip_live'     => __('Fixes live · last delivered %s min ago', 'allaccessible'),
+            'strip_waiting'  => __('Approved fixes are waiting for the first page load. Open a page that has an approved fix, then check back.', 'allaccessible'),
+            /* translators: %s: hours since last delivery */
+            'strip_stale'    => __('Fixes last delivered %s h ago. None of the pages with approved fixes has been visited in the last 24 hours.', 'allaccessible'),
+            'strip_none'     => __('No fixes approved yet.', 'allaccessible'),
+            'toast_one'      => __('Fix approved on 1 page. It applies the next time that page loads — usually within a minute.', 'allaccessible'),
+            /* translators: %s: number of pages */
+            'toast_many'     => __('Fix approved on %s pages. It applies the next time each page loads — usually within a minute.', 'allaccessible'),
+        );
+    }
 }

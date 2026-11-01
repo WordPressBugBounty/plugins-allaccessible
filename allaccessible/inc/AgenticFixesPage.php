@@ -53,7 +53,12 @@ final class AllAccessible_AgenticFixes_Page {
         }
 
         $client  = AllAccessible_ApiClient::get_instance();
-        $summary = $client->get_manifest_summary(false, $status);
+        // Landing after an approve: the summary service reads a replica that may lag,
+        // so force a refetch and cache it briefly (never as last-good).
+        $just_approved = isset($_GET['aacb_approved']) ? absint($_GET['aacb_approved']) : 0;
+        $summary = $just_approved > 0
+            ? $client->get_manifest_summary(true, $status, 60)
+            : $client->get_manifest_summary(false, $status);
         $err     = is_wp_error($summary) ? $summary->get_error_message() : null;
         // Normalize to an array immediately: on API failure get_manifest_summary
         // returns a WP_Error, and the array subscripts below (e.g. line ~118
@@ -128,6 +133,18 @@ final class AllAccessible_AgenticFixes_Page {
         $pending  = (int) ($counts['draft']    ?? 0);
         $approved = (int) ($counts['approved'] ?? 0);
         $reverted = (int) ($counts['reverted'] ?? 0);
+
+        // Served signal from the summary endpoint (last time the widget received a manifest). null/absent = never delivered.
+        $live_raw    = is_array($summary['liveSignal'] ?? null) ? $summary['liveSignal'] : null;
+        $live_at     = ($live_raw && !empty($live_raw['at'])) ? (int) $live_raw['at'] : 0;
+        if ($live_at > 100000000000) { $live_at = intdiv($live_at, 1000); } // ms -> s guard
+        $live_age_s  = $live_at > 0 ? max(0, time() - $live_at) : null;
+        $live_state  = $approved === 0 ? 'none' : ($live_age_s === null ? 'waiting' : ($live_age_s < DAY_IN_SECONDS ? 'live' : 'stale'));
+        $live_labels = AllAccessible_AgenticFixes_Labels::live_state();
+        // Still waiting for the first delivery: don't pin that state in the 30-min cache.
+        if ($live_state === 'waiting') {
+            $client->shorten_manifest_summary_cache($status, 90);
+        }
 
         $show_first_run_hint = ($status === 'draft' && $approved === 0 && $reverted === 0);
 
@@ -223,13 +240,35 @@ final class AllAccessible_AgenticFixes_Page {
               <?php elseif ($isFree) : ?>
                   <?php self::render_upgrade_panel(is_array($summary) ? $summary : array()); ?>
               <?php else : ?>
+                  <?php if ($just_approved > 0) : ?>
+                      <div class="notice notice-success is-dismissible inline" role="status">
+                          <p><?php echo esc_html($just_approved === 1
+                              ? $live_labels['toast_one']
+                              : sprintf($live_labels['toast_many'], number_format_i18n($just_approved))); ?></p>
+                      </div>
+                  <?php endif; ?>
+                  <?php
+                  $strip_tone = $live_state === 'live' ? 'success' : ($live_state === 'stale' ? 'warn' : 'muted');
+                  if ($live_state === 'live') {
+                      $strip_text = sprintf($live_labels['strip_live'], number_format_i18n((int) floor($live_age_s / 60)));
+                  } elseif ($live_state === 'stale') {
+                      $strip_text = sprintf($live_labels['strip_stale'], number_format_i18n((int) floor($live_age_s / 3600)));
+                  } elseif ($live_state === 'waiting') {
+                      $strip_text = $live_labels['strip_waiting'];
+                  } else {
+                      $strip_text = $live_labels['strip_none'];
+                  }
+                  ?>
+                  <p role="status" aria-live="polite" class="aacb-live-strip aacb-live-strip--<?php echo esc_attr($strip_tone); ?>">
+                      <?php echo esc_html($strip_text); ?>
+                  </p>
                   <?php self::render_tabs($status, $pending, $approved, $reverted); ?>
 
                   <div role="tabpanel"
                        id="aacb-panel-<?php echo esc_attr($status); ?>"
                        aria-labelledby="aacb-tab-<?php echo esc_attr($status); ?>"
                        tabindex="0">
-                      <?php self::render_tab_panel($status, $groups, $show_first_run_hint); ?>
+                      <?php self::render_tab_panel($status, $groups, $show_first_run_hint, $live_state, $live_labels); ?>
                   </div>
               <?php endif; ?>
 
@@ -250,7 +289,7 @@ final class AllAccessible_AgenticFixes_Page {
                 'count' => $pending,
             ),
             'approved' => array(
-                'label' => __('Approved & applied',  'allaccessible'),
+                'label' => AllAccessible_AgenticFixes_Labels::live_state()['tab_approved'],
                 'count' => $approved,
             ),
             'reverted' => array(
@@ -283,7 +322,7 @@ final class AllAccessible_AgenticFixes_Page {
 
     /* ─── Tab panel router ───────────────────────────────────────── */
 
-    private static function render_tab_panel($status, $groups, $show_first_run_hint) {
+    private static function render_tab_panel($status, $groups, $show_first_run_hint, $live_state = 'waiting', $live_labels = null) {
         if (isset($_GET['aacb_preview_empty']) && $_GET['aacb_preview_empty'] === '1') {
             self::render_empty_state($status);
             return;
@@ -324,7 +363,7 @@ final class AllAccessible_AgenticFixes_Page {
 
         ?>
         <div class="aacx-v2__stack">
-            <?php foreach ($groups as $g) self::render_fix_card($g, $status); ?>
+            <?php foreach ($groups as $g) self::render_fix_card($g, $status, $live_state, $live_labels); ?>
         </div>
         <?php
     }
@@ -388,7 +427,10 @@ final class AllAccessible_AgenticFixes_Page {
     }
 
     /* ─── Fix card (one per group) ───────────────────────────────── */
-    private static function render_fix_card($g, $status) {
+    private static function render_fix_card($g, $status, $live_state = 'waiting', $live_labels = null) {
+        if (!is_array($live_labels)) {
+            $live_labels = AllAccessible_AgenticFixes_Labels::live_state();
+        }
         $signature   = (string) ($g['signature']    ?? '');
         $type        = (string) ($g['type']         ?? 'other');
         $selector    = (string) ($g['selector']     ?? '');
@@ -618,8 +660,16 @@ final class AllAccessible_AgenticFixes_Page {
                     </div>
                 <?php elseif ($status === 'approved') : ?>
                     <span style="font-size:var(--aacx-text-xs);color:var(--aacx-text-muted);">
-                        <?php esc_html_e('Live on your site', 'allaccessible'); ?>
+                        <?php echo esc_html($live_state === 'live' ? $live_labels['badge_live'] : $live_labels['badge_waiting']); ?>
                     </span>
+                    <?php if (!empty($sample_urls)) : ?>
+                        <a class="aacx-v2__btn aacx-v2__btn--ghost aacx-v2__btn--sm" target="_blank" rel="noopener"
+                           href="<?php echo esc_url(self::highlight_url($sample_urls[0], $selector)); ?>"
+                           title="<?php echo esc_attr($live_labels['verify_hint']); ?>">
+                            <?php echo esc_html($live_labels['verify']); ?> <span aria-hidden="true">↗</span>
+                            <span class="screen-reader-text"><?php echo esc_html($live_labels['verify_new_tab']); ?></span>
+                        </a>
+                    <?php endif; ?>
                     <button type="button" class="aacx-v2__btn aacx-v2__btn--ghost aacx-v2__btn--sm aacb-group-revert-all"
                             aria-label="<?php echo esc_attr(sprintf(
                                 /* translators: 1: rule label; 2: page count */
@@ -949,6 +999,17 @@ final class AllAccessible_AgenticFixes_Page {
         <script>
         (function($) {
             const ajaxUrl = '<?php echo esc_js(admin_url('admin-ajax.php')); ?>';
+            // Drop the one-shot landing param so refreshes don't re-force-fetch or re-show the notice.
+            if (window.history && history.replaceState && /[?&]aacb_approved=/.test(location.search)) {
+                const u = new URL(location.href);
+                u.searchParams.delete('aacb_approved');
+                history.replaceState(null, '', u.toString());
+            }
+            function approvedUrl(n) { return approvedTabUrl + '&aacb_approved=' + (parseInt(n, 10) || 0); }
+            const approvedMsgOne  = '<?php echo esc_js(AllAccessible_AgenticFixes_Labels::live_state()['toast_one']); ?>';
+            const approvedMsgMany = '<?php echo esc_js(AllAccessible_AgenticFixes_Labels::live_state()['toast_many']); ?>';
+            function approvedMsg(n)  { return n === 1 ? approvedMsgOne : approvedMsgMany.replace(/%(1\$)?s/, n); }
+            const approvedTabUrl = '<?php echo esc_js(add_query_arg(array('page' => self::PAGE_SLUG, 'status' => 'approved'), admin_url('admin.php'))); ?>';
             const nonce   = $('.aacb-agentic-fixes').data('nonce');
             const siteId            = <?php echo (int) get_option('aacb_siteID'); ?>;
             const accountId         = '<?php echo esc_js((string) get_option('aacb_accountID')); ?>';
@@ -978,7 +1039,7 @@ final class AllAccessible_AgenticFixes_Page {
                 setTimeout(function(){ if (t.parentNode) t.parentNode.removeChild(t); }, holdMs + 600);
             }
 
-            // Summarize the bulk-approve server response into a toast + reload decision.
+            // Summarize the bulk-approve server response into a toast, then redirect to the Approved tab.
             function aacbHandleBulkResponse(resp) {
                 const data = (resp && resp.data) ? resp.data : null;
                 if (!data) {
@@ -1019,7 +1080,7 @@ final class AllAccessible_AgenticFixes_Page {
 
                 aacbToast(msg, kind, kind === 'success' ? 2500 : 6000);
                 if (approved > 0) {
-                    setTimeout(reload, kind === 'success' ? 800 : 1600);
+                    setTimeout(function(){ window.location.href = approvedUrl(approved); }, kind === 'success' ? 800 : 1600);
                 }
             }
 
@@ -1032,7 +1093,15 @@ final class AllAccessible_AgenticFixes_Page {
                 if (!confirm('<?php echo esc_js(__('Approve this fix on every page where it appears?', 'allaccessible')); ?>')) return;
                 $(this).prop('disabled', true).text('…');
                 $.post(ajaxUrl, { action: 'aacb_bulk_approve_manifests', _wpnonce: nonce, site_id: siteId, manifest_ids: ids })
-                  .done(reload).fail(showErr);
+                  .done(function(resp) {
+                      const n = parseInt((resp && resp.data && resp.data.approvedCount) || 0, 10);
+                      if (n > 0) {
+                          aacbToast(approvedMsg(n), 'success', 2500);
+                          setTimeout(function(){ window.location.href = approvedUrl(n); }, 900);
+                      } else {
+                          aacbHandleBulkResponse(resp);
+                      }
+                  }).fail(showErr);
             });
 
             $(document).on('click', '.aacb-group-revert-all', function(e) {

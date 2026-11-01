@@ -1155,3 +1155,22 @@
   .aacb-ov > *:nth-child(3) { animation-delay: 0.16s; }
 }
 @keyframes aacb-ov-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+
+/* Widget customizer: trigger icon tiles (2.1.8) */
+.aacb-icon-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px}
+.aacb-icon-tile{position:relative;display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 6px;border:1px solid var(--aacx-border);border-radius:8px;background:var(--aacx-surface);cursor:pointer;text-align:center}
+.aacb-icon-tile input{position:absolute;opacity:0;inset:0;cursor:pointer;margin:0}
+.aacb-icon-tile:has(input:checked){border-color:var(--aacx-primary-600);box-shadow:0 0 0 2px var(--aacx-primary-100)}
+.aacb-icon-tile:has(input:focus-visible){outline:2px solid var(--aacx-primary-600);outline-offset:2px}
+/* Fallback for browsers without :has() — radio is the glyph's previous sibling */
+.aacb-icon-tile input:checked + .aacb-icon-tile__glyph{box-shadow:0 0 0 2px var(--aacx-primary-600)}
+.aacb-icon-tile input:focus-visible + .aacb-icon-tile__glyph{outline:2px solid var(--aacx-primary-600);outline-offset:2px}
+.aacb-icon-tile__glyph{display:flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:50%;background:var(--aacx-primary-600);color:#fff}
+.aacb-icon-tile__glyph svg{width:28px!important;height:28px!important}
+.aacb-icon-tile__label{font-size:11px;line-height:1.2;color:var(--aacx-text-muted)}
+
+/* Agentic Fixes: live-delivery health strip */
+.aacx-v2 .aacb-live-strip { margin: 0 0 var(--aacx-space-4, 16px); padding: 8px 12px; border-radius: 6px; font-size: var(--aacx-text-sm, 13px); border: 1px solid var(--aacx-border, #d0d5dd); background: var(--aacx-surface-alt, #f6f7f9); color: var(--aacx-text, #1d2327); }
+.aacx-v2 .aacb-live-strip--success { background: var(--aacx-ok-50, #ecfdf3); border-color: var(--aacx-ok-200, #abefc6); color: var(--aacx-ok-700, #067647); }
+.aacx-v2 .aacb-live-strip--warn    { background: var(--aacx-warn-50, #fffaeb); border-color: var(--aacx-warn-200, #fedf89); color: var(--aacx-warn-700, #b54708); }
+.aacx-v2 .notice p { margin: .5em 0; }

@@ -51,6 +51,34 @@ final class AllAccessible_SummaryCache {
         set_transient($key, $data, self::FRESH_TTL);
         set_transient($key . '_lastgood', $data, self::LAST_GOOD_TTL);
         delete_transient($key . '_failed');
+        delete_transient($key . '_short');
+    }
+
+    /**
+     * Fresh copy only, short TTL; last-good is left untouched. Used right after
+     * an approve (reader replica may lag) and while delivery is still "waiting",
+     * so the next admin visit refetches soon instead of in 30 minutes.
+     */
+    public static function remember_short($key, $data, $ttl) {
+        set_transient($key, $data, (int) $ttl);
+        set_transient($key . '_short', 1, (int) $ttl);
+        delete_transient($key . '_failed');
+    }
+
+    /**
+     * Re-store the current fresh copy with a shorter TTL (no-op if none). Acts
+     * once per fresh copy: a marker transient (same TTL) stops repeated renders
+     * from re-arming the window, so the copy really does lapse and refetch.
+     */
+    public static function shorten($key, $ttl) {
+        if (get_transient($key . '_short')) {
+            return;
+        }
+        $cur = get_transient($key);
+        if ($cur !== false) {
+            set_transient($key, $cur, (int) $ttl);
+            set_transient($key . '_short', 1, (int) $ttl);
+        }
     }
 
     public static function remember_failure($key) {
@@ -61,5 +89,6 @@ final class AllAccessible_SummaryCache {
         delete_transient($key);
         delete_transient($key . '_lastgood');
         delete_transient($key . '_failed');
+        delete_transient($key . '_short');
     }
 }
