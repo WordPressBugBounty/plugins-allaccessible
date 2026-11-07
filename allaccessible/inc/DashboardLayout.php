@@ -15,6 +15,37 @@ if (!defined('ABSPATH')) {
     die('You are not allowed to call this page directly.');
 }
 
+if (!function_exists('aacb_app_url')) {
+    /**
+     * Deep link into app.allaccessible.org for this site.
+     *
+     * Connected site: https://app.allaccessible.org/site/{token}/{subdomainId}{/path}
+     * where {token} is the site token from /validate (siteID) and {subdomainId}
+     * is the stored aacb_siteID integer. Both segments are required by the app's
+     * per-site routes; a token alone 404s. Not connected: app root + path.
+     *
+     * @param string $path optional path under the site: 'tasks', 'coverage',
+     *                     'reports', 'accessibility-audits', 'image-manager'.
+     *                     Account-level pages (billing) are not per-site.
+     */
+    function aacb_app_url($path = '') {
+        $base  = 'https://app.allaccessible.org';
+        $path  = ($path === '' || $path === null) ? '' : '/' . ltrim((string) $path, '/');
+        $sub   = (int) get_option('aacb_siteID');
+        $token = '';
+        if ($sub && class_exists('AllAccessible_ApiClient')) {
+            $opts = AllAccessible_ApiClient::get_instance()->get_site_options();
+            if ($opts && !is_wp_error($opts) && !empty($opts->siteID)) {
+                $token = (string) $opts->siteID;
+            }
+        }
+        if ($token === '') {
+            return $base . $path;
+        }
+        return sprintf('%s/site/%s/%d%s', $base, rawurlencode($token), $sub, $path);
+    }
+}
+
 /**
  * Render the four-up dashboard hero stat row.
  *
@@ -25,6 +56,7 @@ if (!defined('ABSPATH')) {
  * @param array  $extras        optional data injected from the page:
  *                                - 'site_score'          int|null  0-100
  *                                - 'pages_scanned'       int|null
+ *                                - 'pages_audited_ts'    int[]  per-page last_scan unix ts (2.2)
  *                                - 'pending_fixes'       int|null
  *                                - 'active_fixes'        int|null
  *                                - 'fixes_url'           string
@@ -188,20 +220,127 @@ if (!function_exists('aacb_render_overview_hero')) {
         }
         $has_cadence = ($cad_header !== '');
 
-        // Verdict + score band.
-        if ($score === null) {
-            $verdict = __('Run your first scan', 'allaccessible'); $band = 'none'; $accent = 'var(--aacx-slate-400)';
-        } elseif ($score >= 90) {
-            // NOTE: never claim "compliant" / "compliance" — legal-exposure
-            // phrasing (see legal language audit). Describe the score/coverage.
-            $verdict = __('Excellent — strong accessibility coverage.', 'allaccessible'); $band = 'ok'; $accent = 'var(--aacx-ok-600)';
-        } elseif ($score >= 75) {
-            $verdict = __('Good — a few fixes to go.', 'allaccessible'); $band = 'primary'; $accent = 'var(--aacx-primary-600)';
-        } elseif ($score >= 50) {
-            $verdict = __('Needs attention.', 'allaccessible'); $band = 'warn'; $accent = 'var(--aacx-warn-600)';
-        } else {
-            $verdict = __('Needs work — start with the top issues.', 'allaccessible'); $band = 'danger'; $accent = 'var(--aacx-danger-600)';
+        // ── 2.2 Coverage + freshness ─────────────────────────────────────
+        // A score only means something when most of the site has been audited
+        // and the audit is recent. Decide that first; the score band comes second.
+        $local_total = isset($extras['pages_total_local']) ? (int) $extras['pages_total_local'] : 0;
+        $now_ts  = current_time('timestamp');
+        $freq_key = $sched ? (string) ($sched['scanFrequency'] ?? '') : '';
+        $last_ts = ($sched && !empty($sched['lastScanAt'])) ? strtotime($sched['lastScanAt']) : false;
+        $next_ts = ($sched && !empty($sched['nextScanAt'])) ? strtotime($sched['nextScanAt']) : false;
+        $cad_days = $sched ? (int) ($sched['scanFrequencyDays'] ?? 0) : 0;
+        if ($cad_days <= 0) {
+            $cad_map  = array('daily' => 1, 'weekly' => 7, 'monthly' => 30, 'never' => 90);
+            $cad_days = isset($cad_map[$freq_key]) ? $cad_map[$freq_key] : 30;
         }
+        $coverage_low = ($pages !== null && $local_total >= 4 && $pages < ($local_total / 2));
+        // 2.2: freshness is per page. A page checked longer than 2× the
+        // cadence ago is stale even if the site-wide crawl is newer; the
+        // most recent page check counts as "last scan" for the caveat.
+        $stale_limit  = 2 * $cad_days * DAY_IN_SECONDS;
+        $page_ts      = (isset($extras['pages_audited_ts']) && is_array($extras['pages_audited_ts'])) ? array_filter(array_map('intval', $extras['pages_audited_ts'])) : array();
+        $stale_pages  = 0; $oldest_ts = false;
+        foreach ($page_ts as $pts) {
+            if (($now_ts - $pts) > $stale_limit) { $stale_pages++; if ($oldest_ts === false || $pts < $oldest_ts) $oldest_ts = $pts; }
+            if ($last_ts === false || $pts > $last_ts) $last_ts = $pts;
+        }
+        $stale        = $page_ts ? ($stale_pages > 0) : ($last_ts && ($now_ts - $last_ts) > $stale_limit);
+        // One clock. With per-page data, the whole site was last covered when
+        // its OLDEST page was checked, so the cadence rows count from there
+        // and agree with the caveat. The schedule's own stamp tracks the last
+        // fix generated, which never moves on a clean site and used to show a
+        // third, unrelated age ("Last 5 months ago" beside "over 6 months").
+        if ($page_ts) {
+            $covered_ts = min($page_ts);
+            $next_ts    = ($freq_key !== 'never') ? $covered_ts + $cad_days * DAY_IN_SECONDS : false;
+            if ($has_cadence) {
+                /* translators: %s: human time diff, e.g. "2 hours" */
+                $cad_last = sprintf(__('%s ago', 'allaccessible'), human_time_diff($covered_ts, $now_ts));
+                if ($next_ts) {
+                    $cad_next = $next_ts > $now_ts
+                        ? sprintf(/* translators: %s: human time diff */ __('in %s', 'allaccessible'), human_time_diff($now_ts, $next_ts))
+                        : __('due now', 'allaccessible');
+                }
+            }
+        }
+        $overdue      = ($next_ts && $next_ts < $now_ts && $freq_key !== 'never');
+        $needs_scan   = ($score === null) || $coverage_low || $stale || $overdue;
+        $open_issues  = $pending + $manual;
+        if ($overdue) {
+            $cad_next = __('Overdue', 'allaccessible');
+        }
+
+        // Verdict + score band. Ring color always follows the score; the
+        // headline follows coverage. NOTE: never claim "compliant" /
+        // "compliance" — legal-exposure phrasing (see legal language audit).
+        if ($score === null) {
+            $band = 'none'; $accent = 'var(--aacx-slate-400)';
+        } elseif ($score >= 90) {
+            $band = 'ok'; $accent = 'var(--aacx-ok-600)';
+        } elseif ($score >= 75) {
+            $band = 'primary'; $accent = 'var(--aacx-primary-600)';
+        } elseif ($score >= 50) {
+            $band = 'warn'; $accent = 'var(--aacx-warn-600)';
+        } else {
+            $band = 'danger'; $accent = 'var(--aacx-danger-600)';
+        }
+        if ($score === null) {
+            $verdict = __('Run your first scan', 'allaccessible');
+        } elseif ($coverage_low || $stale || $overdue) {
+            $verdict = $open_issues > 0
+                ? sprintf(
+                    /* translators: %s: number of open issues */
+                    _n('%s issue open on the pages we\'ve checked', '%s issues open on the pages we\'ve checked', $open_issues, 'allaccessible'),
+                    number_format_i18n($open_issues)
+                )
+                : __('Nothing open on the pages we\'ve checked', 'allaccessible');
+        } elseif ($score >= 90) {
+            $verdict = $open_issues > 0
+                ? sprintf(
+                    /* translators: %s: number of open issues */
+                    _n('Looking good, %s issue left', 'Looking good, %s issues left', $open_issues, 'allaccessible'),
+                    number_format_i18n($open_issues)
+                )
+                : __('Looking good. Nothing open.', 'allaccessible');
+        } elseif ($score >= 75) {
+            $verdict = __('Good, a few fixes to go', 'allaccessible');
+        } elseif ($score >= 50) {
+            $verdict = __('Needs attention', 'allaccessible');
+        } else {
+            $verdict = __('Needs work. Start with the top issues', 'allaccessible');
+        }
+
+        // Caveat line (amber): why the score should not be trusted yet.
+        $caveat_bits = array();
+        if ($coverage_low) {
+            $caveat_bits[] = sprintf(
+                /* translators: 1: pages audited, 2: pages on this site */
+                esc_html__('Only %1$s of %2$s pages on this site have been audited.', 'allaccessible'),
+                '<b>' . esc_html(number_format_i18n($pages)) . '</b>',
+                '<b>' . esc_html(number_format_i18n($local_total)) . '</b>'
+            );
+        }
+        if ($stale && $stale_pages > 0 && $oldest_ts) {
+            $caveat_bits[] = sprintf(
+                /* translators: 1: stale page count, 2: pages audited, 3: human time diff */
+                esc_html__('%1$s of %2$s audited pages were last checked over %3$s ago.', 'allaccessible'),
+                '<b>' . esc_html(number_format_i18n($stale_pages)) . '</b>',
+                '<b>' . esc_html(number_format_i18n(max($pages, $stale_pages))) . '</b>',
+                '<b>' . esc_html(human_time_diff($oldest_ts, $now_ts)) . '</b>'
+            );
+        } elseif ($stale && $last_ts) {
+            $caveat_bits[] = sprintf(
+                /* translators: %s: human time diff */
+                esc_html__('Last scan was %s ago.', 'allaccessible'),
+                '<b>' . esc_html(human_time_diff($last_ts, $now_ts)) . '</b>'
+            );
+        } elseif ($overdue) {
+            $caveat_bits[] = esc_html__('Your scheduled scan is overdue.', 'allaccessible');
+        }
+        if ($caveat_bits) {
+            $caveat_bits[] = esc_html__('Run a scan to get a real picture.', 'allaccessible');
+        }
+        $caveat_html = implode(' ', $caveat_bits);
 
         // Sub-line (pre-escaped segments joined by a muted dot).
         $dot = ' <span style="color:var(--aacx-border);">·</span> ';
@@ -216,7 +355,7 @@ if (!function_exists('aacb_render_overview_hero')) {
                     '<b>' . esc_html(number_format_i18n($remediation)) . '</b>'
                 );
             }
-            if ($pages !== null && $pages > 0) {
+            if (!$coverage_low && $pages !== null && $pages > 0) {
                 $pg = sprintf(
                     esc_html(_n('%s page audited', '%s pages audited', $pages, 'allaccessible')),
                     '<b>' . esc_html(number_format_i18n($pages)) . '</b>'
@@ -231,8 +370,9 @@ if (!function_exists('aacb_render_overview_hero')) {
             $sub_html = implode($dot, $bits);
         }
 
-        // Smart action bar — single most important next step.
-        $act_class = 'aacb-ov-action--clear'; $act_icon = '✓'; $act_text = ''; $act_btn = '';
+        // Smart action bar — single most important next step. Hidden when the
+        // scan panel below the hero IS the next step.
+        $act_class = ''; $act_icon = ''; $act_text = ''; $act_btn = '';
         if ($has_agentic && $pending > 0) {
             $act_class = 'aacb-ov-action--attention'; $act_icon = '⚡';
             $act_text = sprintf(
@@ -249,27 +389,64 @@ if (!function_exists('aacb_render_overview_hero')) {
             );
             $act_btn = '<a href="' . esc_url($issues_anchor) . '" class="aacx-v2__btn aacx-v2__btn--secondary aacx-v2__btn--sm">'
                 . esc_html__('View issues', 'allaccessible') . ' ↓</a>';
-        } elseif ($score !== null) {
+        } elseif (!$needs_scan) {
             $act_class = 'aacb-ov-action--clear'; $act_icon = '✓';
-            $act_text = esc_html__('You\'re all caught up — AllAccessible agents are monitoring your site.', 'allaccessible');
-        } else {
-            $act_class = 'aacb-ov-action--attention'; $act_icon = '✦';
-            $act_text = esc_html__('No scan yet — run one to find and fix accessibility issues.', 'allaccessible');
-            $act_btn = '<a href="' . esc_url($fixes_url) . '" class="aacx-v2__btn aacx-v2__btn--primary aacx-v2__btn--sm">'
-                . esc_html__('Get started', 'allaccessible') . ' →</a>';
+            $act_text = ($cad_freq !== '')
+                ? sprintf(
+                    /* translators: %s: scan cadence, e.g. "Monthly" */
+                    esc_html__('Nothing needs you right now. AllAccessible agents re-check your site on a %s schedule.', 'allaccessible'),
+                    '<b>' . esc_html(strtolower($cad_freq)) . '</b>'
+                )
+                : esc_html__('Nothing needs you right now.', 'allaccessible');
         }
 
-        // Metric strip (proof) — only items we have data for.
-        $metrics = array();
-        $metrics[] = '<span class="aacb-ov-metrics__item aacb-ov-metrics__ai">✦ <b>' . esc_html(number_format_i18n($ai_res)) . '</b> ' . esc_html__('AI-resolved', 'allaccessible') . '</span>';
-        $metrics[] = '<span class="aacb-ov-metrics__item"><b>' . esc_html(number_format_i18n($manual)) . '</b> ' . esc_html__('manual', 'allaccessible') . '</span>';
+        // Stat tiles — label, value, status in words. Only what we have data for.
+        $tiles = array();
+        $tiles[] = array(
+            'label'  => __('Fixes live on your site ✦', 'allaccessible'),
+            'value'  => number_format_i18n((int) ($extras['active_fixes'] ?? 0)),
+            'unit'   => '',
+            'status' => ($pending > 0)
+                ? sprintf(esc_html(_n('%s more waiting for approval', '%s more waiting for approval', $pending, 'allaccessible')), number_format_i18n($pending))
+                : (((int) ($extras['active_fixes'] ?? 0)) > 0 ? __('Applied by AllAccessible agents', 'allaccessible') : __('Nothing approved yet', 'allaccessible')),
+            'tone'   => ($pending > 0) ? 'warn' : 'ai',
+        );
+        $tiles[] = array(
+            'label'  => __('Waiting for a person', 'allaccessible'),
+            'value'  => number_format_i18n($open_issues),
+            'unit'   => '',
+            'status' => $open_issues > 0 ? __('Needs your review', 'allaccessible') : __('Queue is clear', 'allaccessible'),
+            'tone'   => $open_issues > 0 ? 'warn' : 'ok',
+        );
         if ($img_total > 0) {
-            $metrics[] = '<span class="aacb-ov-metrics__item"><b>' . esc_html(number_format_i18n($alt_ai)) . '</b> ' . esc_html__('images with alt text', 'allaccessible') . '</span>';
+            $img_pending = (int) ($extras['images_pending'] ?? 0);
+            $tiles[] = array(
+                'label'  => __('Images with alt text', 'allaccessible'),
+                'value'  => number_format_i18n($alt_ai),
+                /* translators: %s: total images */
+                'unit'   => sprintf(__('of %s', 'allaccessible'), number_format_i18n($img_total)),
+                'status' => $img_pending > 0
+                    ? sprintf(esc_html(_n('%s suggestion waiting', '%s suggestions waiting', $img_pending, 'allaccessible')), number_format_i18n($img_pending))
+                    : __('All reviewed', 'allaccessible'),
+                'tone'   => $img_pending > 0 ? 'warn' : 'ok',
+            );
         }
         if ($pv_lim) {
-            $metrics[] = '<span class="aacb-ov-metrics__item"><b>' . esc_html(number_format_i18n((int) $pv_cur)) . '</b> / ' . esc_html(number_format_i18n($pv_lim)) . ' ' . esc_html__('pageviews', 'allaccessible') . '</span>';
+            $pv_pct = (int) min(100, round(((int) $pv_cur / max(1, $pv_lim)) * 100));
+            $tiles[] = array(
+                'label'  => __('Pageviews this month', 'allaccessible'),
+                'value'  => number_format_i18n((int) $pv_cur),
+                /* translators: %s: pageview allowance */
+                'unit'   => sprintf(__('of %s', 'allaccessible'), number_format_i18n($pv_lim)),
+                'status' => sprintf(
+                    /* translators: %s: percent used */
+                    __('%s%% of your allowance used', 'allaccessible'),
+                    number_format_i18n($pv_pct)
+                ),
+                'tone'   => $pv_pct >= 75 ? 'warn' : 'muted',
+                'meter'  => $pv_pct,
+            );
         }
-        $metric_sep = '<span class="aacb-ov-metrics__sep" aria-hidden="true">·</span>';
         ?>
         <div class="aacb-ov" style="--aacb-ov-accent: <?php echo esc_attr($accent); ?>;">
 
@@ -281,16 +458,17 @@ if (!function_exists('aacb_render_overview_hero')) {
                 <?php echo $sub_html; // pre-escaped segments // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
                 <?php if ($is_live) : ?><span class="aacb-ov-hero__live"><i></i><?php esc_html_e('Live · updates nightly', 'allaccessible'); ?></span><?php endif; ?>
               </p>
-              <?php if ($preview_url || $dashboard_url) : ?>
-                <div class="aacb-ov-hero__actions" style="display:flex;gap:var(--aacx-space-2);margin-top:var(--aacx-space-4);flex-wrap:wrap;">
-                  <?php if ($preview_url) : ?>
-                    <a href="<?php echo esc_url($preview_url); ?>" target="_blank" rel="noopener" class="aacx-v2__btn aacx-v2__btn--secondary aacx-v2__btn--sm"><?php esc_html_e('Preview widget', 'allaccessible'); ?></a>
-                  <?php endif; ?>
-                  <?php if ($dashboard_url) : ?>
-                    <a href="<?php echo esc_url($dashboard_url); ?>" target="_blank" rel="noopener" class="aacx-v2__btn aacx-v2__btn--ghost aacx-v2__btn--sm"><?php esc_html_e('Open dashboard', 'allaccessible'); ?> →</a>
-                  <?php endif; ?>
-                </div>
+              <?php if ($caveat_html !== '') : ?>
+                <p class="aacb-ov-hero__caveat"><?php echo $caveat_html; // pre-escaped // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?></p>
               <?php endif; ?>
+              <div class="aacb-ov-hero__cta">
+                <?php if ($needs_scan && class_exists('AllAccessible_ScanTriggerPanel')) : ?>
+                  <button type="button" class="aacx-v2__btn aacx-v2__btn--primary aacb-ov-hero__scan"><?php echo $score === null ? esc_html__('Scan my site', 'allaccessible') : esc_html__('Scan all pages now', 'allaccessible'); ?></button>
+                <?php endif; ?>
+                <?php if ($preview_url) : ?>
+                  <a href="<?php echo esc_url($preview_url); ?>" target="_blank" rel="noopener" class="aacx-v2__btn aacx-v2__btn--secondary"><?php esc_html_e('Preview widget', 'allaccessible'); ?></a>
+                <?php endif; ?>
+              </div>
             </div>
 
             <?php if ($has_cadence) : ?>
@@ -309,12 +487,40 @@ if (!function_exists('aacb_render_overview_hero')) {
                   <div class="aacb-ov-hero__cadence-row"><span><?php esc_html_e('Last', 'allaccessible'); ?></span><b><?php echo esc_html($cad_last); ?></b></div>
                 <?php endif; ?>
                 <?php if ($cad_next !== '') : ?>
-                  <div class="aacb-ov-hero__cadence-row"><span><?php esc_html_e('Next', 'allaccessible'); ?></span><b><?php echo esc_html($cad_next); ?></b></div>
+                  <div class="aacb-ov-hero__cadence-row"><span><?php esc_html_e('Next', 'allaccessible'); ?></span><b<?php echo $overdue ? ' class="aacb-overdue"' : ''; ?>><?php echo esc_html($cad_next); ?></b></div>
                 <?php endif; ?>
               </div>
             <?php endif; ?>
           </section>
 
+          <?php if ($needs_scan && class_exists('AllAccessible_ScanTriggerPanel')) : ?>
+            <div id="aacb-scan-panel" style="scroll-margin-top:var(--aacx-space-8);">
+              <?php
+              AllAccessible_ScanTriggerPanel::render(array(
+                  'context'     => 'settings',
+                  'compact'     => true,
+                  'heading'        => $score === null ? __('Run your first scan', 'allaccessible') : __('Scan all pages', 'allaccessible'),
+                  'description'    => __('AllAccessible agents find every published page on your site and check each one. It takes a few minutes and runs in the background.', 'allaccessible'),
+                  'hide_schedule'  => $has_cadence,
+                  'button_variant' => 'secondary',
+              ));
+              AllAccessible_ScanTriggerPanel::enqueue_inline_script();
+              ?>
+            </div>
+            <script>
+            (function () {
+              // Hero "Scan" = the panel's own start button, one click.
+              var b = document.querySelector('.aacb-ov-hero__scan'); if (!b) return;
+              b.addEventListener('click', function () {
+                var s = document.querySelector('#aacb-scan-panel .aacb-scan-start');
+                if (s && !s.disabled) { s.click(); }
+                var p = document.getElementById('aacb-scan-panel'); if (p) { p.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+              });
+            })();
+            </script>
+          <?php endif; ?>
+
+          <?php if ($act_text !== '') : ?>
           <div class="aacb-ov-action <?php echo esc_attr($act_class); ?>" role="status">
             <span class="aacb-ov-action__text">
               <span class="aacb-ov-action__icon" aria-hidden="true"><?php echo esc_html($act_icon); ?></span>
@@ -322,9 +528,19 @@ if (!function_exists('aacb_render_overview_hero')) {
             </span>
             <?php if ($act_btn) : ?><span><?php echo $act_btn; // pre-built, escaped // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?></span><?php endif; ?>
           </div>
+          <?php endif; ?>
 
-          <div class="aacb-ov-metrics" aria-label="<?php esc_attr_e('Remediation activity', 'allaccessible'); ?>">
-            <?php echo implode(' ' . $metric_sep . ' ', $metrics); // pre-escaped // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
+          <div class="aacb-tiles" aria-label="<?php esc_attr_e('This month at a glance', 'allaccessible'); ?>">
+            <?php foreach ($tiles as $t) : ?>
+              <div class="aacb-tile">
+                <span class="aacb-tile__label"><?php echo esc_html($t['label']); ?></span>
+                <span class="aacb-tile__value"><?php echo esc_html($t['value']); ?><?php if ($t['unit'] !== '') : ?> <span class="aacb-tile__unit"><?php echo esc_html($t['unit']); ?></span><?php endif; ?></span>
+                <?php if (isset($t['meter'])) : ?>
+                  <div class="aacb-meter" role="img" aria-label="<?php echo esc_attr(sprintf(/* translators: %s: percent */ __('%s percent of monthly pageview allowance used', 'allaccessible'), number_format_i18n($t['meter']))); ?>"><span class="aacb-meter__fill<?php echo $t['meter'] >= 75 ? ' aacb-meter__fill--warn' : ''; ?>" style="width:<?php echo (int) $t['meter']; ?>%;"></span></div>
+                <?php endif; ?>
+                <span class="aacb-tile__status aacb-tile__status--<?php echo esc_attr($t['tone']); ?>"><?php echo esc_html($t['status']); ?></span>
+              </div>
+            <?php endforeach; ?>
           </div>
 
         </div>

@@ -22,6 +22,8 @@ final class AllAccessible_ScanTriggerPanel {
      *   @type string $description       Override description line
      *   @type string $success_redirect  URL to send the user after scan finishes (empty = stay)
      *   @type bool   $compact           Tight layout for sidebar / wizard contexts
+     *   @type bool   $hide_schedule     Omit the frequency/last/next banner (caller shows it)
+     *   @type string $button_variant    'primary' (default) | 'secondary'
      * }
      */
     public static function render(array $opts = array()) {
@@ -30,13 +32,18 @@ final class AllAccessible_ScanTriggerPanel {
         $description       = isset($opts['description'])      ? (string) $opts['description']              : __('AllAccessible automatically finds every published page on your site — no sitemap needed. Start your first scan below; future scans then run automatically based on your plan.', 'allaccessible');
         $success_redirect  = isset($opts['success_redirect']) ? esc_url((string) $opts['success_redirect']) : '';
         $compact           = !empty($opts['compact']);
+        $hide_schedule     = !empty($opts['hide_schedule']);   // 2.2: dashboard hero already shows cadence
+        $btn_variant       = (isset($opts['button_variant']) && $opts['button_variant'] === 'secondary') ? 'secondary' : 'primary';
         $nonce      = wp_create_nonce(AACB_SCAN_NONCE);
 
         $client     = class_exists('AllAccessible_ApiClient') ? AllAccessible_ApiClient::get_instance() : null;
         $last_meta  = $client ? $client->get_last_scan_meta() : array('triggeredAt' => null, 'sitemapUrl' => '');
         $schedule   = $client ? $client->get_scan_schedule() : null;
         $sched_ok   = is_array($schedule);
-        $already_scanned = ($sched_ok && !empty($schedule['lastScanAt'])) || !empty($last_meta['triggeredAt']);
+        // A refused request is not a scan: keep the first-scan label until one
+        // actually started (server stamp) or was accepted/unconfirmed locally.
+        $already_scanned = ($sched_ok && !empty($schedule['lastScanAt']))
+            || (!empty($last_meta['triggeredAt']) && (!isset($last_meta['state']) || $last_meta['state'] !== 'blocked'));
         if ($context === 'wizard') {
             $already_scanned = false;
         }
@@ -67,7 +74,7 @@ final class AllAccessible_ScanTriggerPanel {
                 <?php echo esc_html($description); ?>
               </p>
 
-              <?php if ($sched_ok) :
+              <?php if ($sched_ok && !$hide_schedule) :
                   $freq       = (string) ($schedule['scanFrequency']      ?? '');
                   $freq_label = (string) ($schedule['scanFrequencyLabel'] ?? '');
                   $last_at    = $schedule['lastScanAt'] ?? null;
@@ -109,14 +116,32 @@ final class AllAccessible_ScanTriggerPanel {
                           </p>
                       </div>
                   </div>
-              <?php elseif (!empty($last_meta['triggeredAt'])) : ?>
-                  <p class="aacx-v2__help aacb-scan-last-triggered" style="margin-bottom: var(--aacx-space-4);">
+              <?php elseif (!empty($last_meta['triggeredAt'])) :
+                  // 2.2: say what happened to the last request, not just when
+                  // the button was clicked. A refused scan used to read as
+                  // "Last scan triggered 6 hours ago" while nothing ran.
+                  $ago     = human_time_diff((int) $last_meta['triggeredAt'], current_time('timestamp'));
+                  // The reason sentence is present tense ("already running"),
+                  // so only show it while it can still be true.
+                  $blocked = ($last_meta['state'] === 'blocked')
+                      && (current_time('timestamp') - (int) $last_meta['triggeredAt']) < DAY_IN_SECONDS;
+              ?>
+                  <p class="aacx-v2__help aacb-scan-last-triggered<?php echo $blocked ? ' aacb-scan-last-triggered--blocked' : ''; ?>" style="margin-bottom: var(--aacx-space-4);">
                       <?php
-                      printf(
+                      if ($blocked) {
+                          printf(
+                              /* translators: 1: human-readable time difference, 2: reason sentence */
+                              esc_html__('Scan requested %1$s ago. %2$s', 'allaccessible'),
+                              esc_html($ago),
+                              esc_html(AllAccessible_ApiClient::scan_rejection_message($last_meta['reason']))
+                          );
+                      } elseif ($last_meta['state'] === 'queued') {
                           /* translators: %s: human-readable time difference */
-                          esc_html__('Last scan triggered %s ago', 'allaccessible'),
-                          esc_html(human_time_diff((int) $last_meta['triggeredAt'], current_time('timestamp')))
-                      );
+                          printf(esc_html__('Last scan started %s ago', 'allaccessible'), esc_html($ago));
+                      } else {
+                          /* translators: %s: human-readable time difference */
+                          printf(esc_html__('Last scan requested %s ago', 'allaccessible'), esc_html($ago));
+                      }
                       ?>
                   </p>
               <?php endif; ?>
@@ -139,7 +164,7 @@ final class AllAccessible_ScanTriggerPanel {
                   </p>
               <?php endif; ?>
               <div style="display: flex; align-items: center; gap: var(--aacx-space-3);">
-                  <button type="button" class="aacb-scan-start aacx-v2__btn aacx-v2__btn--primary aacx-v2__btn--lg"
+                  <button type="button" class="aacb-scan-start aacx-v2__btn aacx-v2__btn--<?php echo esc_attr($btn_variant); ?> aacx-v2__btn--lg"
                           data-first-label="<?php echo esc_attr($btn_label_first); ?>"
                           data-again-label="<?php echo esc_attr($btn_label_again); ?>">
                       <?php echo esc_html($primary_button); ?> →
@@ -251,9 +276,11 @@ final class AllAccessible_ScanTriggerPanel {
                         $p.removeData('scan-retried');
                         $p.find('.aacb-scan-progress').addClass('aacx-hidden');
                         $p.find('.aacb-scan-pages-final').text('—');
+                        // Server picks the copy: "started" only when it confirmed
+                        // the job, "requested" when our request timed out first.
                         $p.find('.aacb-scan-done-state').removeClass('aacx-hidden')
-                            .find('p').text('<?php echo esc_js(__('Scan started. Results appear on the Agentic Fixes page in 2-5 minutes.', 'allaccessible')); ?>');
-                        $p.find('.aacb-scan-last-triggered').text('<?php echo esc_js(__('Scan triggered just now', 'allaccessible')); ?>');
+                            .find('p').text(resp.data.message || '<?php echo esc_js(__('Scan started. Results appear on the Agentic Fixes page in 2-5 minutes.', 'allaccessible')); ?>');
+                        $p.find('.aacb-scan-last-triggered').text(resp.data.statusLine || '<?php echo esc_js(__('Scan started just now', 'allaccessible')); ?>');
                         $btn.prop('disabled', false).text(($btn.data('again-label') || '<?php echo esc_js(__('Run scan again', 'allaccessible')); ?>'));
                         if (redirect) setTimeout(function() { window.location.href = redirect; }, 2500);
                         return;
@@ -280,7 +307,10 @@ final class AllAccessible_ScanTriggerPanel {
                     if (xhr.responseJSON && xhr.responseJSON.data) {
                         msg = (typeof xhr.responseJSON.data === 'string')
                             ? xhr.responseJSON.data
-                            : (xhr.responseJSON.data.reason || JSON.stringify(xhr.responseJSON.data));
+                            : (xhr.responseJSON.data.message || xhr.responseJSON.data.reason || JSON.stringify(xhr.responseJSON.data));
+                        if (xhr.status === 409) {
+                            $p.find('.aacb-scan-last-triggered').text('<?php echo esc_js(__('Scan requested just now but not started.', 'allaccessible')); ?>');
+                        }
                     } else if (xhr.status === 502 || xhr.status === 504) {
                         msg = '<?php echo esc_js(__('Server timeout while queuing scan. Try again.', 'allaccessible')); ?>';
                     } else if (xhr.status) {

@@ -109,6 +109,7 @@ class AllAccessible_SettingsPage {
                             <p class="aacx-v2__page-desc"><?php _e('Customize the AllAccessible widget that visitors see on your site. Changes save instantly and clear the visitor cache.', 'allaccessible'); ?></p>
                         </div>
                     </header>
+                    <hr class="wp-header-end">
 
                     <?php if ($has_account && $site_options && !is_wp_error($site_options) && function_exists('aacb_render_widget_language_card')) : ?>
                         <?php // Widget Language: every tier (matches the dashboard), so it sits above the paid-only customizer. ?>
@@ -270,13 +271,10 @@ class AllAccessible_SettingsPage {
         // Deep-link site token from /validate. Used for app-side links
         // (Reports quick action, Tasks page, etc).
         $deeplink_token = '';
-        $deeplink_sub   = (int) get_option('aacb_siteID');
         if (is_object($site_options) && !empty($site_options->siteID)) {
             $deeplink_token = (string) $site_options->siteID;
         }
-        $deeplink_base = ($deeplink_token && $deeplink_sub)
-            ? sprintf('https://app.allaccessible.org/site/%s/%d', rawurlencode($deeplink_token), $deeplink_sub)
-            : 'https://app.allaccessible.org';
+        $deeplink_base = aacb_app_url();
         
         // legacy upgrade CTA across the plugin points at the same URL.
         // $api_client only exists inside the $has_account block above; guard so
@@ -309,7 +307,63 @@ class AllAccessible_SettingsPage {
             $live_audited   = (is_array($bulk_for_count) && isset($bulk_for_count['audited_count']))
                 ? (int) $bulk_for_count['audited_count']
                 : null;
-            if ($live_audited !== null) {
+            // 2.2: pages on this site (published pages + posts) so the hero can
+            // say "X of Y audited". Local WP count, not crawler discovery.
+            if (function_exists('wp_count_posts')) {
+                $aacb_pc = wp_count_posts('page');
+                $aacb_po = wp_count_posts('post');
+                $extras_hero['pages_total_local'] = (int) ($aacb_pc->publish ?? 0) + (int) ($aacb_po->publish ?? 0);
+            }
+            // 2.2: `audited_count` is a 30-day window on the API side (mirrors
+            // the app's Page Details default). The hero asks a different
+            // question — "how many of MY published pages have ever been
+            // checked?" — so count it from the per-page rows the same way the
+            // Pages list column does, matched by post id or canonical URL.
+            // Falls back to the 30-day figure only when rows are unavailable.
+            $aacb_rows_audited = null;
+            $aacb_rows_ts      = array();
+            if (is_array($bulk_for_count) && isset($bulk_for_count['pages']) && is_array($bulk_for_count['pages'])
+                && ($extras_hero['pages_total_local'] ?? 0) > 0 && class_exists('AllAccessible_UrlCanonicalizer')) {
+                $aacb_local_ids = get_posts(array(
+                    'post_type'        => array('page', 'post'),
+                    'post_status'      => 'publish',
+                    'fields'           => 'ids',
+                    'posts_per_page'   => 500,
+                    'no_found_rows'    => true,
+                    'suppress_filters' => true,
+                ));
+                if (is_array($aacb_local_ids) && !empty($aacb_local_ids)) {
+                    $aacb_id_set  = array_fill_keys(array_map('intval', $aacb_local_ids), true);
+                    $aacb_url_set = array();
+                    foreach ($aacb_local_ids as $aacb_lid) {
+                        $aacb_canon = AllAccessible_UrlCanonicalizer::for_post((int) $aacb_lid);
+                        if ($aacb_canon !== '') $aacb_url_set[$aacb_canon] = (int) $aacb_lid;
+                    }
+                    $aacb_seen = array();
+                    foreach ($bulk_for_count['pages'] as $aacb_row) {
+                        if (!is_array($aacb_row)) continue;
+                        $aacb_status = (string) ($aacb_row['audit_status'] ?? '');
+                        $aacb_last   = (string) ($aacb_row['last_scan'] ?? '');
+                        if ($aacb_last === '' && ($aacb_status === '' || $aacb_status === 'never')) continue; // discovered, never audited
+                        $aacb_match = 0;
+                        if (!empty($aacb_row['post_id']) && isset($aacb_id_set[(int) $aacb_row['post_id']])) {
+                            $aacb_match = (int) $aacb_row['post_id'];
+                        } elseif (!empty($aacb_row['page_url'])) {
+                            $aacb_c = AllAccessible_UrlCanonicalizer::canonicalize((string) $aacb_row['page_url']);
+                            if ($aacb_c !== '' && isset($aacb_url_set[$aacb_c])) $aacb_match = $aacb_url_set[$aacb_c];
+                        }
+                        if ($aacb_match === 0 || isset($aacb_seen[$aacb_match])) continue;
+                        $aacb_seen[$aacb_match] = true;
+                        $aacb_ts = $aacb_last !== '' ? strtotime($aacb_last) : false;
+                        if ($aacb_ts) $aacb_rows_ts[] = (int) $aacb_ts;
+                    }
+                    $aacb_rows_audited = count($aacb_seen);
+                }
+            }
+            if ($aacb_rows_audited !== null) {
+                $extras_hero['pages_scanned']    = $aacb_rows_audited;
+                $extras_hero['pages_audited_ts'] = $aacb_rows_ts;   // per-page last_scan, for freshness
+            } elseif ($live_audited !== null) {
                 $extras_hero['pages_scanned'] = $live_audited;
             } elseif (isset($aacb_hero_aggregation) && is_array($aacb_hero_aggregation)) {
                 $extras_hero['pages_scanned'] = isset($aacb_hero_aggregation['totalPagesScanned'])
@@ -394,13 +448,17 @@ class AllAccessible_SettingsPage {
                     </div>
                     <p class="aacx-v2__page-desc"><?php esc_html_e('Accessibility widget and human-in-the-loop agentic AI remediation for your site.', 'allaccessible'); ?></p>
                 </div>
-                <div style="display: flex; gap: var(--aacx-space-2); flex-shrink: 0;">
+                <div style="display: flex; gap: var(--aacx-space-2); flex-shrink: 0; flex-wrap: wrap;">
+                    <?php if (class_exists('AllAccessible_WhatsNew')) { AllAccessible_WhatsNew::render_link(); } ?>
                     <a href="<?php echo esc_url($site_url . '/?aacb_preview=true'); ?>" target="_blank" rel="noopener" class="aacx-v2__btn aacx-v2__btn--secondary"><?php esc_html_e('Preview widget', 'allaccessible'); ?></a>
                     <?php if ($has_account): ?>
                         <a href="<?php echo esc_url($deeplink_base); ?>" target="_blank" rel="noopener" class="aacx-v2__btn aacx-v2__btn--primary"><?php esc_html_e('Open dashboard', 'allaccessible'); ?> →</a>
                     <?php endif; ?>
                 </div>
             </header>
+            <hr class="wp-header-end">
+
+            <?php if (class_exists('AllAccessible_StatementNudge')) { AllAccessible_StatementNudge::render_inline(); } ?>
 
             <?php if ($has_account) : ?>
                 <?php
@@ -414,6 +472,21 @@ class AllAccessible_SettingsPage {
                     'pages_url'     => admin_url('edit.php?post_type=page'),
                     'schedule'      => is_wp_error($aacb_schedule) ? null : $aacb_schedule,
                 ));
+                ?>
+
+                <?php
+                // 2.2: the checklist carries the statement step inline while it
+                // is showing; the standalone statement card returns once the
+                // checklist is complete or hidden.
+                $aacb_checklist_shown = false;
+                if (class_exists('AllAccessible_GettingStarted')) {
+                    $aacb_checklist_ctx = self::checklist_context($aacb_schedule, $extras_hero, $has_agentic);
+                    if (AllAccessible_GettingStarted::should_show($aacb_checklist_ctx)) {
+                        AllAccessible_GettingStarted::render($aacb_checklist_ctx);
+                        $aacb_checklist_shown = true;
+                    }
+                }
+                if (!$aacb_checklist_shown && class_exists('AllAccessible_StatementPage')) { AllAccessible_StatementPage::render_card(); }
                 ?>
 
                 <?php if ($is_legacy_v1) : ?>
@@ -510,7 +583,7 @@ class AllAccessible_SettingsPage {
                                         <?php esc_html_e('Agentic Fixes', 'allaccessible'); ?>
                                         <span aria-hidden="true">→</span>
                                     </a>
-                                    <a href="<?php echo esc_url($deeplink_base . '/tasks'); ?>" target="_blank" rel="noopener" class="aacx-v2__btn aacx-v2__btn--secondary aacx-v2__btn--sm">
+                                    <a href="<?php echo esc_url(aacb_app_url('tasks')); ?>" target="_blank" rel="noopener" class="aacx-v2__btn aacx-v2__btn--secondary aacx-v2__btn--sm">
                                         <?php esc_html_e('View all', 'allaccessible'); ?>
                                         <span aria-hidden="true">↗</span>
                                     </a>
@@ -590,7 +663,7 @@ class AllAccessible_SettingsPage {
                                 <p style="color: var(--aacx-text); margin-bottom: var(--aacx-space-4);">
                                     <?php esc_html_e('AllAccessible agents are getting ready to scan your site. Detected accessibility issues will appear here grouped by rule once your first crawl completes.', 'allaccessible'); ?>
                                 </p>
-                                <a href="<?php echo esc_url($deeplink_base . '/coverage'); ?>" target="_blank" rel="noopener" class="aacx-v2__btn aacx-v2__btn--ai">
+                                <a href="<?php echo esc_url(aacb_app_url('coverage')); ?>" target="_blank" rel="noopener" class="aacx-v2__btn aacx-v2__btn--ai">
                                     <?php esc_html_e('Open coverage', 'allaccessible'); ?>
                                     <span aria-hidden="true">↗</span>
                                 </a>
@@ -638,16 +711,16 @@ class AllAccessible_SettingsPage {
                                         <span><?php esc_html_e('Site overview', 'allaccessible'); ?></span>
                                         <span aria-hidden="true">↗</span>
                                     </a>
-                                    <a href="<?php echo esc_url($deeplink_base . '/accessibility-audits'); ?>" target="_blank" rel="noopener" class="aacx-v2__btn aacx-v2__btn--ghost" style="justify-content: space-between;">
+                                    <a href="<?php echo esc_url(aacb_app_url('accessibility-audits')); ?>" target="_blank" rel="noopener" class="aacx-v2__btn aacx-v2__btn--ghost" style="justify-content: space-between;">
                                         <span><?php esc_html_e('Audit history', 'allaccessible'); ?></span>
                                         <span aria-hidden="true">↗</span>
                                     </a>
-                                    <a href="<?php echo esc_url($deeplink_base . '/tasks'); ?>" target="_blank" rel="noopener" class="aacx-v2__btn aacx-v2__btn--ghost" style="justify-content: space-between;">
+                                    <a href="<?php echo esc_url(aacb_app_url('tasks')); ?>" target="_blank" rel="noopener" class="aacx-v2__btn aacx-v2__btn--ghost" style="justify-content: space-between;">
                                         <span><?php esc_html_e('Tasks', 'allaccessible'); ?></span>
                                         <span aria-hidden="true">↗</span>
                                     </a>
                                     <?php if ($has_reports) : ?>
-                                        <a href="<?php echo esc_url($deeplink_base . '/reports'); ?>" target="_blank" rel="noopener" class="aacx-v2__btn aacx-v2__btn--ghost" style="justify-content: space-between;">
+                                        <a href="<?php echo esc_url(aacb_app_url('reports')); ?>" target="_blank" rel="noopener" class="aacx-v2__btn aacx-v2__btn--ghost" style="justify-content: space-between;">
                                             <span><?php esc_html_e('Reports', 'allaccessible'); ?></span>
                                             <span aria-hidden="true">↗</span>
                                         </a>
@@ -842,13 +915,14 @@ class AllAccessible_SettingsPage {
                         </p>
                     </div>
                     <?php if ($has_account): ?>
-                        <a href="https://app.allaccessible.org" target="_blank" rel="noopener"
+                        <a href="<?php echo esc_url(aacb_app_url()); ?>" target="_blank" rel="noopener"
                            class="aacx-v2__btn aacx-v2__btn--secondary">
                             <?php esc_html_e('Open full dashboard', 'allaccessible'); ?>
                             <span aria-hidden="true">→</span>
                         </a>
                     <?php endif; ?>
                 </header>
+                <hr class="wp-header-end">
 
                 <?php if (!$has_account): ?>
                     <div class="aacx-v2__card aacx-v2__card--elevated">
@@ -1925,6 +1999,30 @@ class AllAccessible_SettingsPage {
      * v2_variant maps to the design-system badge variant so the header
      * pill and Plan tab never drift out of sync.
      */
+    /**
+     * State for the Getting-started checklist, from values the Dashboard
+     * already loaded. No extra API calls.
+     *
+     * @param object|WP_Error|null $schedule  get_scan_schedule() result
+     */
+    private static function checklist_context($schedule, array $extras_hero, $has_agentic) {
+        $scanned = (is_object($schedule) && !is_wp_error($schedule) && !empty($schedule->lastScanAt))
+            || !empty($extras_hero['site_score'])
+            || (int) (isset($extras_hero['pages_scanned']) ? $extras_hero['pages_scanned'] : 0) > 0;
+        return array(
+            'has_account'  => (string) get_option('aacb_accountID') !== '',
+            'scanned'      => $scanned,
+            'has_agentic'  => (bool) $has_agentic,
+            'active_fixes' => (int) (isset($extras_hero['active_fixes']) ? $extras_hero['active_fixes'] : 0),
+            'statement'    => class_exists('AllAccessible_StatementPage') ? AllAccessible_StatementPage::status() : array(),
+            'urls'         => array(
+                'scan'      => admin_url('admin.php?page=aacb-agentic-fixes'),
+                'fixes'     => admin_url('admin.php?page=aacb-agentic-fixes'),
+                'statement' => '#aacb-statement-card',
+            ),
+        );
+    }
+
     private static function tier_meta($tier) {
         switch ($tier) {
             case 'trial':

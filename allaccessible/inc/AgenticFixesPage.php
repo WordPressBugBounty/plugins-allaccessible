@@ -14,7 +14,6 @@ final class AllAccessible_AgenticFixes_Page {
 
     const PAGE_SLUG  = 'aacb-agentic-fixes';
     const NONCE_NAME = 'aacb_manifest_action';
-    const BETA_TIERS = array('starter', 'pro', 'business', 'enterprise', 'agency');
 
     public static function register() {
         add_action('admin_menu',            array(__CLASS__, 'register_menu'), 15);
@@ -72,7 +71,6 @@ final class AllAccessible_AgenticFixes_Page {
         $tier    = (string) $client->get_subscription_tier();
         if ($tier === '') $tier = 'free';
         $isFree  = ($tier === 'free');
-        $isBeta  = in_array($tier, self::BETA_TIERS, true);
 
         $site_options_obj = $client->get_site_options();
         $features_list    = array();
@@ -86,7 +84,6 @@ final class AllAccessible_AgenticFixes_Page {
             'status_tab'         => $status,
             'tier'               => $tier,
             'is_free'            => $isFree,
-            'is_beta'            => $isBeta,
             'is_legacy_v1'       => $is_legacy_v1,
             'has_agentic_feature'=> $has_agentic,
             'features_list'      => $features_list,
@@ -118,14 +115,12 @@ final class AllAccessible_AgenticFixes_Page {
                 : (isset($agg['coverage']['totalPagesScanned']) ? (int) $agg['coverage']['totalPagesScanned'] : null);
             $hero_is_live_estimate  = !empty($agg['isLiveEstimate']);
         }
-        $deeplink_token = $client->get_subscription_id() ?: '';
         $extras_hero = array(
             'site_score'        => $hero_site_score,
             'remediation_score' => $hero_remediation_score,
             'pages_scanned'     => $hero_pages_scanned,
             'is_live_estimate'  => $hero_is_live_estimate,
             'fixes_url'         => admin_url('admin.php?page=aacb-agentic-fixes'),
-            'site_id_external'  => $deeplink_token,
         );
 
         $counts   = is_array($summary['countsByStatus'] ?? null) ? $summary['countsByStatus'] : array();
@@ -166,27 +161,17 @@ final class AllAccessible_AgenticFixes_Page {
                           <span class="aacx-v2__ai-badge">
                               <?php esc_html_e('AllAccessible AI', 'allaccessible'); ?>
                           </span>
-                          <?php if ($isBeta) : ?>
-                              <span class="aacx-v2__badge aacx-v2__badge--beta"
-                                    aria-label="<?php esc_attr_e('Beta feature', 'allaccessible'); ?>">
-                                  <?php esc_html_e('Beta', 'allaccessible'); ?>
-                              </span>
-                          <?php endif; ?>
                       </div>
                       <p class="aacx-v2__page-desc">
                           <?php esc_html_e('AllAccessible agents propose accessibility fixes. You review and approve before anything goes live on your site.', 'allaccessible'); ?>
                       </p>
                   </div>
-                  <?php
-                  $dashboard_url = $deeplink_token
-                      ? 'https://app.allaccessible.org/site/' . rawurlencode($deeplink_token)
-                      : 'https://app.allaccessible.org/';
-                  ?>
-                  <a href="<?php echo esc_url($dashboard_url); ?>" target="_blank" rel="noopener"
+                  <a href="<?php echo esc_url(aacb_app_url()); ?>" target="_blank" rel="noopener"
                      class="aacx-v2__btn aacx-v2__btn--secondary">
                       <?php esc_html_e('Open dashboard', 'allaccessible'); ?> →
                   </a>
               </header>
+              <hr class="wp-header-end">
 
               <?php if ($err) : ?>
                   <div class="aacx-v2__banner aacx-v2__banner--danger" role="alert" style="margin-bottom:var(--aacx-space-6);">
@@ -201,33 +186,101 @@ final class AllAccessible_AgenticFixes_Page {
 
               <?php
               if (!$isFree) :
-                  $ctx = array();
+                  // "Status first" tiles: label → value → status in words.
+                  // Each tile is array(label, value_html, unit, status, status_mod).
+                  $tiles = array();
+                  $now_ts = current_time('timestamp');
+
                   if ($hero_site_score !== null) {
-                      $ctx[] = '<span class="aacb-ov-metrics__item"><b>'
-                          . esc_html(number_format_i18n((float) $hero_site_score, 0)) . '</b> ' . esc_html__('score', 'allaccessible') . '</span>';
-                  }
-                  if ($hero_pages_scanned !== null && $hero_pages_scanned > 0) {
-                      $ctx[] = '<span class="aacb-ov-metrics__item"><b>'
-                          . esc_html(number_format_i18n($hero_pages_scanned)) . '</b> ' . esc_html__('pages audited', 'allaccessible') . '</span>';
-                  }
-                  $last_scan_at = is_array($summary) ? ($summary['lastScanAt'] ?? null) : null;
-                  if ($last_scan_at) {
-                      $ls_ts = strtotime($last_scan_at);
-                      if ($ls_ts) {
-                          $ctx[] = '<span class="aacb-ov-metrics__item">' . sprintf(
-                              /* translators: %s: human-readable time difference (e.g. "2 hours") */
-                              esc_html__('Last scan %s ago', 'allaccessible'),
-                              esc_html(human_time_diff($ls_ts, current_time('timestamp')))
-                          ) . '</span>';
+                      $score_int = (int) round((float) $hero_site_score);
+                      if ($score_int >= 90) {
+                          $score_status = __('Nothing open on checked pages', 'allaccessible');
+                          $score_mod    = 'ok';
+                      } elseif ($score_int >= 75) {
+                          $score_status = __('A few fixes to go', 'allaccessible');
+                          $score_mod    = '';
+                      } else {
+                          $score_status = __('Needs attention', 'allaccessible');
+                          $score_mod    = 'warn';
                       }
+                      $tiles[] = array(
+                          'label'  => __('Score', 'allaccessible'),
+                          'value'  => esc_html(number_format_i18n($score_int)),
+                          'unit'   => __('of 100', 'allaccessible'),
+                          'status' => $score_status,
+                          'mod'    => $score_mod,
+                      );
                   }
-                  if (!empty($ctx)) :
+
+                  if ($hero_pages_scanned !== null && $hero_pages_scanned > 0) {
+                      $tiles[] = array(
+                          'label'  => __('Pages audited', 'allaccessible'),
+                          'value'  => esc_html(number_format_i18n((int) $hero_pages_scanned)),
+                          'unit'   => '',
+                          'status' => __('on this site', 'allaccessible'),
+                          'mod'    => '',
+                      );
+                  }
+
+                  $last_scan_at = $summary['lastScanAt'] ?? null;
+                  $ls_ts        = $last_scan_at ? strtotime((string) $last_scan_at) : false;
+                  if ($ls_ts) {
+                      $next_scan_at = $summary['nextScanAt'] ?? null;
+                      $ns_ts        = $next_scan_at ? strtotime((string) $next_scan_at) : false;
+                      if ($ns_ts && $ns_ts < $now_ts) {
+                          $scan_status = __('Next scan overdue', 'allaccessible');
+                          $scan_mod    = 'warn';
+                      } elseif ($ns_ts) {
+                          $scan_status = sprintf(
+                              /* translators: %s: human-readable time until the next scan (e.g. "3 days") */
+                              __('Next in %s', 'allaccessible'),
+                              human_time_diff($now_ts, $ns_ts)
+                          );
+                          $scan_mod = '';
+                      } else {
+                          $scan_status = __('On demand', 'allaccessible');
+                          $scan_mod    = '';
+                      }
+                      $tiles[] = array(
+                          'label'  => __('Last scan', 'allaccessible'),
+                          'value'  => '<span style="font-size:var(--aacx-text-lg);">' . esc_html(sprintf(
+                              /* translators: %s: human-readable time difference (e.g. "2 hours") */
+                              __('%s ago', 'allaccessible'),
+                              human_time_diff($ls_ts, $now_ts)
+                          )) . '</span>',
+                          'unit'   => '',
+                          'status' => $scan_status,
+                          'mod'    => $scan_mod,
+                      );
+                  }
+
+                  $tiles[] = array(
+                      'label'  => __('Pending your review ✦', 'allaccessible'),
+                      'value'  => esc_html(number_format_i18n($pending)),
+                      'unit'   => '',
+                      'status' => $pending > 0
+                          ? __('Waiting for a person', 'allaccessible')
+                          : __('Queue is clear', 'allaccessible'),
+                      'mod'    => $pending > 0 ? 'warn' : 'ok',
+                  );
               ?>
-                  <div class="aacb-ov-metrics" style="margin-bottom:var(--aacx-space-6);">
-                      <?php echo implode(' <span class="aacb-ov-metrics__sep" aria-hidden="true">·</span> ', $ctx); // pre-escaped // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
+                  <div class="aacb-tiles" aria-label="<?php esc_attr_e('Agentic fixes at a glance', 'allaccessible'); ?>">
+                      <?php foreach ($tiles as $tile) : ?>
+                          <div class="aacb-tile">
+                              <span class="aacb-tile__label"><?php echo esc_html($tile['label']); ?></span>
+                              <span class="aacb-tile__value">
+                                  <?php echo $tile['value']; // pre-escaped above // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
+                                  <?php if ($tile['unit'] !== '') : ?>
+                                      <span class="aacb-tile__unit"><?php echo esc_html($tile['unit']); ?></span>
+                                  <?php endif; ?>
+                              </span>
+                              <span class="aacb-tile__status<?php echo $tile['mod'] !== '' ? ' aacb-tile__status--' . esc_attr($tile['mod']) : ''; ?>">
+                                  <?php echo esc_html($tile['status']); ?>
+                              </span>
+                          </div>
+                      <?php endforeach; ?>
                   </div>
               <?php
-                  endif;
               endif;
               ?>
 
@@ -503,6 +556,7 @@ final class AllAccessible_AgenticFixes_Page {
                     </span>
                 </div>
             </header>
+            <hr class="wp-header-end">
 
             <div class="aacx-v2__card-body">
                 <div class="aacx-v2__stack">
@@ -730,6 +784,7 @@ final class AllAccessible_AgenticFixes_Page {
                   </p>
                 </div>
               </header>
+              <hr class="wp-header-end">
 
               <div class="aacx-v2__card aacx-v2__card--ai aacx-v2__card--elevated">
                 <div class="aacx-v2__card-header">
@@ -771,8 +826,8 @@ final class AllAccessible_AgenticFixes_Page {
             if (class_exists('AllAccessible_ScanTriggerPanel')) {
                 AllAccessible_ScanTriggerPanel::render(array(
                     'context'          => 'fixes',
-                    'heading'          => __("You're all caught up", 'allaccessible'),
-                    'description'      => __('No fixes are waiting for review. Run a scan and AllAccessible agents will propose any new fixes they find.', 'allaccessible'),
+                    'heading'          => __('Nothing waiting for you', 'allaccessible'),
+                    'description'      => __('Agents draft fixes after each scan. Run one and anything they find lands here for your approval.', 'allaccessible'),
                     'success_redirect' => admin_url('admin.php?page=aacb-agentic-fixes&status=draft'),
                 ));
 
@@ -782,8 +837,8 @@ final class AllAccessible_AgenticFixes_Page {
                 ?>
                 <div class="aacx-v2__card">
                     <div class="aacx-v2__empty">
-                        <p class="aacx-v2__empty-title"><?php esc_html_e("You're all caught up", 'allaccessible'); ?></p>
-                        <p><?php esc_html_e('No fixes are waiting for review right now.', 'allaccessible'); ?></p>
+                        <p class="aacx-v2__empty-title"><?php esc_html_e('Nothing waiting for you', 'allaccessible'); ?></p>
+                        <p><?php esc_html_e('Agents draft fixes after each scan. Run one and anything they find lands here for your approval.', 'allaccessible'); ?></p>
                     </div>
                 </div>
                 <?php
@@ -823,27 +878,25 @@ final class AllAccessible_AgenticFixes_Page {
         $max = (int) ($ai_quota->manifestMax ?? 5);
         $used = (int) ($ai_quota->manifestUsed ?? 0);
         ?>
-        <div class="aacb-ai-preview-banner aacx-v2__card" style="margin-bottom: var(--aacx-space-6); padding: var(--aacx-space-5); background: linear-gradient(135deg, rgba(139,92,246,0.04), rgba(99,102,241,0.04)); border: 1px solid var(--aacx-slate-200);">
-            <div style="display: flex; justify-content: space-between; align-items: center; gap: var(--aacx-space-4); flex-wrap: wrap;">
-                <div>
-                    <div class="aacx-v2__page-eyebrow" style="color: #6d28d9;">
-                        <span aria-hidden="true">✦</span> <?php esc_html_e('AllAccessible AI · Free preview', 'allaccessible'); ?>
-                    </div>
-                    <h2 style="margin: 4px 0 6px; font-size: 1.1rem;">
-                        <?php printf(
-                            esc_html__('You\'ve previewed %1$d of %2$d agentic fix proposals', 'allaccessible'),
-                            $used, $max
-                        ); ?>
-                    </h2>
-                    <p style="margin: 0; font-size: var(--aacx-text-sm); color: var(--aacx-text-muted); max-width: 60ch;">
-                        <?php esc_html_e('Real proposals drafted for the real issues found on your site. Upgrade to review, approve, and apply the rest — human-in-the-loop, every fix.', 'allaccessible'); ?>
-                    </p>
-                </div>
-                <a href="https://app.allaccessible.org/billing" target="_blank" rel="noopener" class="aacx-v2__btn aacx-v2__btn--primary">
-                    <?php esc_html_e('Unlock unlimited', 'allaccessible'); ?>
-                    <span aria-hidden="true">→</span>
-                </a>
+        <div class="aacb-ai-preview">
+            <div>
+                <p class="aacb-ai-preview__eyebrow">
+                    <span aria-hidden="true">✦</span> <?php esc_html_e('AllAccessible AI · Free preview', 'allaccessible'); ?>
+                </p>
+                <h2 class="aacb-ai-preview__title">
+                    <?php printf(
+                        esc_html__('You\'ve previewed %1$d of %2$d agentic fix proposals', 'allaccessible'),
+                        $used, $max
+                    ); ?>
+                </h2>
+                <p class="aacb-ai-preview__desc">
+                    <?php esc_html_e('Real proposals drafted for the real issues found on your site. Upgrade to review, approve, and apply the rest — human-in-the-loop, every fix.', 'allaccessible'); ?>
+                </p>
             </div>
+            <a href="https://app.allaccessible.org/billing" target="_blank" rel="noopener" class="aacx-v2__btn aacx-v2__btn--primary">
+                <?php esc_html_e('Unlock unlimited', 'allaccessible'); ?>
+                <span aria-hidden="true">→</span>
+            </a>
         </div>
 
         <?php
@@ -884,7 +937,7 @@ final class AllAccessible_AgenticFixes_Page {
             endforeach; ?>
         </div>
         <?php if ($idx > $max) : ?>
-            <div class="aacb-locked-cta" style="margin-top: var(--aacx-space-5); text-align: center; padding: var(--aacx-space-6); background: var(--aacx-bg-secondary, #f8fafc); border-radius: var(--aacx-radius); border: 1px dashed var(--aacx-slate-300);">
+            <div class="aacb-locked-cta">
                 <p style="margin: 0 0 var(--aacx-space-3); font-weight: var(--aacx-weight-semibold);">
                     <span aria-hidden="true">✦</span>
                     <?php printf(

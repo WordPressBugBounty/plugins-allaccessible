@@ -120,7 +120,10 @@ class AllAccessible_OnboardingWizard {
         $steps = array(
             1 => __('Get started', 'allaccessible'),
             2 => __('First scan',  'allaccessible'),
+            3 => __('Accessibility statement', 'allaccessible'),
         );
+        /* translators: 1: current step number, 2: total steps */
+        $eyebrow = __('Step %1$d of %2$d', 'allaccessible');
         ?>
         <div class="wrap allaccessible-admin">
             <div class="aacx-v2 aacx-v2-wizard-shell">
@@ -156,7 +159,7 @@ class AllAccessible_OnboardingWizard {
                          ================================================= -->
                     <section id="wizard-step-1" class="wizard-step aacx-v2__card aacx-v2__card--elevated" data-step="1">
                         <div class="aacx-v2__card-body">
-                            <div class="aacx-v2__page-eyebrow"><?php esc_html_e('Step 1 of 2', 'allaccessible'); ?></div>
+                            <div class="aacx-v2__page-eyebrow"><?php echo esc_html(sprintf($eyebrow, 1, count($steps))); ?></div>
                             <h2 tabindex="-1" class="aacx-v2__page-title" style="font-size: var(--aacx-text-3xl);" id="wizard-step-1-heading">
                                 <?php esc_html_e('Welcome to AllAccessible', 'allaccessible'); ?>
                             </h2>
@@ -465,7 +468,7 @@ class AllAccessible_OnboardingWizard {
                     <section id="wizard-step-2" class="wizard-step aacx-v2__card aacx-v2__card--elevated" data-step="2" hidden>
                         <div class="aacx-v2__card-header">
                             <div>
-                                <div class="aacx-v2__page-eyebrow"><?php esc_html_e('Step 2 of 2', 'allaccessible'); ?></div>
+                                <div class="aacx-v2__page-eyebrow"><?php echo esc_html(sprintf($eyebrow, 2, count($steps))); ?></div>
                                 <h2 tabindex="-1" id="wizard-step-2-heading"><?php esc_html_e('Run your first scan', 'allaccessible'); ?></h2>
                             </div>
                             <span class="aacx-v2__badge aacx-v2__badge--ok"><?php esc_html_e('Account ready', 'allaccessible'); ?></span>
@@ -500,6 +503,30 @@ class AllAccessible_OnboardingWizard {
                             <a href="<?php echo esc_url(admin_url('admin.php?page=allaccessible')); ?>" class="aacx-v2__btn aacx-v2__btn--ghost">
                                 <?php esc_html_e('Skip for now', 'allaccessible'); ?>
                             </a>
+                            <button type="button" class="aacx-v2__btn aacx-v2__btn--primary aacx-v2__btn--lg" onclick="aacbWizardNext(3)">
+                                <?php esc_html_e('Next: accessibility statement', 'allaccessible'); ?> <span aria-hidden="true">→</span>
+                            </button>
+                        </div>
+                    </section>
+
+                    <!-- =================================================
+                         Step 3: Accessibility statement (optional, admin-driven)
+                         ================================================= -->
+                    <section id="wizard-step-3" class="wizard-step aacx-v2__card aacx-v2__card--elevated" data-step="3" hidden>
+                        <div class="aacx-v2__card-header">
+                            <div>
+                                <div class="aacx-v2__page-eyebrow"><?php echo esc_html(sprintf($eyebrow, 3, count($steps))); ?></div>
+                                <h2 tabindex="-1" id="wizard-step-3-heading"><?php esc_html_e('Would you like an accessibility statement page as well?', 'allaccessible'); ?></h2>
+                            </div>
+                        </div>
+                        <div class="aacx-v2__card-body">
+                            <p style="margin: 0 0 var(--aacx-space-4);"><?php esc_html_e('Most accessibility guidelines expect one. It tells visitors what you do for accessibility and how to reach you. Nothing is published until you say so.', 'allaccessible'); ?></p>
+                            <?php if (class_exists('AllAccessible_StatementPage')) { AllAccessible_StatementPage::render_guide('wizard'); } ?>
+                        </div>
+                        <div class="aacx-v2__card-footer">
+                            <button type="button" class="aacx-v2__btn aacx-v2__btn--ghost" onclick="aacbWizardBack(2)">
+                                <?php esc_html_e('Back', 'allaccessible'); ?>
+                            </button>
                             <a href="<?php echo esc_url(admin_url('admin.php?page=allaccessible')); ?>" class="aacx-v2__btn aacx-v2__btn--primary aacx-v2__btn--lg">
                                 <?php esc_html_e('Go to dashboard', 'allaccessible'); ?>
                             </a>
@@ -515,7 +542,8 @@ class AllAccessible_OnboardingWizard {
             // Map of wizard-step DOM id → stepper position.
             var stepMap = {
                 1: 1, // Get started (email + plan picker)
-                2: 2  // First scan
+                2: 2, // First scan
+                3: 3  // Accessibility statement
             };
 
             function updateStepper(stepperPos) {

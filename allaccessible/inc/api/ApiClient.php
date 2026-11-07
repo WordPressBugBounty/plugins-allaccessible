@@ -157,6 +157,86 @@ class AllAccessible_ApiClient {
     }
 
     /**
+     * Write top-level site options from PHP (merged server-side, shallow).
+     *
+     * The customizer and language card post to this same app route from the
+     * browser; this wrapper exists for code paths with no browser, such as the
+     * statement page's publish/unpublish hook. The route checks that accountID
+     * owns the subdomain and busts the edge license cache, so the widget sees
+     * the new value on its next load.
+     *
+     * Note: get_site_options() memoizes per request; a read later in the same
+     * request still returns the pre-save payload. Callers reload instead.
+     *
+     * @param array $options top-level keys only, e.g. array('statementUrl' => 'https://…')
+     * @return true|WP_Error
+     */
+    public function save_site_options(array $options) {
+        $account_id = (string) get_option('aacb_accountID');
+        $sub        = (int) get_option('aacb_siteID');
+        if ($account_id === '' || $sub <= 0) {
+            return new WP_Error('aacb_not_connected', __('Connect this site to AllAccessible first.', 'allaccessible'));
+        }
+        unset($options['accountID'], $options['subdomainID'], $options['subID'], $options['siteID']);
+        $body = array_merge($options, array('accountID' => $account_id));
+
+        $response = wp_remote_post(self::APP_BASE_URL . '/api/save-site-options/' . $sub, array(
+            'timeout' => 10,
+            'headers' => array('Content-Type' => 'application/json'),
+            'body'    => wp_json_encode($body),
+        ));
+        if (is_wp_error($response)) {
+            return $response;
+        }
+        $code = (int) wp_remote_retrieve_response_code($response);
+        if ($code !== 200) {
+            /* translators: %d: HTTP status code */
+            return new WP_Error('aacb_save_failed', sprintf(__('AllAccessible did not accept the change (HTTP %d).', 'allaccessible'), $code));
+        }
+        delete_transient('aacb_site_options_cache');
+        return true;
+    }
+
+    /**
+     * The accessibility statement kept in the AllAccessible dashboard, as HTML,
+     * or '' when none. Same unsigned edge call the on-page menu makes
+     * (POST /statement with accountID + host); cached 10 minutes.
+     *
+     * @param bool $force_refresh bypass the transient
+     * @return string
+     */
+    public function get_statement_html($force_refresh = false) {
+        $account_id = (string) get_option('aacb_accountID');
+        if ($account_id === '') {
+            return '';
+        }
+        $key = 'aacb_statement_html';
+        if (!$force_refresh) {
+            $cached = get_transient($key);
+            if (is_string($cached)) {
+                return $cached;
+            }
+        }
+        $response = wp_remote_post(self::API_BASE_URL . '/statement', array(
+            'timeout' => 8,
+            'headers' => array('Content-Type' => 'application/json'),
+            'body'    => wp_json_encode(array(
+                'accountID' => $account_id,
+                'pageUrl'   => (string) wp_parse_url(home_url('/'), PHP_URL_HOST),
+            )),
+        ));
+        $html = '';
+        if (!is_wp_error($response) && (int) wp_remote_retrieve_response_code($response) === 200) {
+            $body  = (string) wp_remote_retrieve_body($response);
+            $first = substr(ltrim($body), 0, 1);
+            // The endpoint returns raw HTML; JSON means an error envelope (or the dev stub's default).
+            $html  = ($first === '{' || $first === '[') ? '' : $body;
+        }
+        set_transient($key, $html, 10 * MINUTE_IN_SECONDS);
+        return $html;
+    }
+
+    /**
      * Get current subscription tier from API
      *
      * @return string Subscription tier: 'free', 'trial', 'starter', 'legacy', 'enterprise'
@@ -366,6 +446,7 @@ class AllAccessible_ApiClient {
     const CACHE_MANIFEST_SUMMARY    = 'aacb_cache_manifest_summary_v2';
     const PLUGIN_SECRET_OPTION      = 'aacb_plugin_secret';
     const PLUGIN_SECRET_CANON_OPT   = 'aacb_plugin_secret_canon';
+    const INSTALL_TOKEN_OPTION      = 'aacb_install_token';
 
     /**
      * Latest aggregated audit for this site.
@@ -716,6 +797,12 @@ class AllAccessible_ApiClient {
         if ($status) {
             $args['status'] = $status;
         }
+        // A forced refresh follows a write (approve/revert redirect). Ask the
+        // server for a read-your-writes answer so a lagging replica cannot
+        // hand back the just-approved fix as still pending.
+        if ($force_refresh) {
+            $args['fresh'] = '1';
+        }
 
         $url = self::API_BASE_URL . self::PLUGIN_API_PREFIX . '/manifest/summary?' . http_build_query($args);
         $response = $this->remote_with_retry($url, array(
@@ -1007,7 +1094,40 @@ class AllAccessible_ApiClient {
     }
 
     /**
+     * Random token that identifies this install to AllAccessible.
+     *
+     * Generated once, stored with autoload off, kept across re-validation
+     * (invalidate_site_resolution() leaves it alone) and removed only by
+     * uninstall. The credential server asks this site to answer
+     * HMAC(token, nonce) through the public challenge route before it issues
+     * a signing secret, so only a caller that holds this token can obtain one.
+     *
+     * @param bool $create Generate the token if none exists yet.
+     * @return string Empty string when none exists and $create is false.
+     */
+    public function get_install_token($create = true) {
+        $token = (string) get_option(self::INSTALL_TOKEN_OPTION, '');
+        if ($token !== '' || !$create) {
+            return $token;
+        }
+        try {
+            $token = bin2hex(random_bytes(32));
+        } catch (Exception $e) {
+            $token = hash('sha256', wp_generate_password(64, true, true) . microtime(true));
+        }
+        $this->save_option_no_autoload(self::INSTALL_TOKEN_OPTION, $token);
+        return $token;
+    }
+
+    /**
      * One-shot fetch of the signing secret.
+     *
+     * 2.2.0: POST to the app with this install's token. The server confirms
+     * the site answers the challenge route with the same token before it
+     * issues a credential (see inc/api/CredentialChallenge.php). Earlier
+     * versions did a plain GET that anyone with the public account ID could
+     * repeat; that endpoint now answers 410.
+     *
      * @return string|WP_Error
      */
     public function fetch_plugin_secret() {
@@ -1017,19 +1137,39 @@ class AllAccessible_ApiClient {
         }
         $site_url = get_site_url();
 
-        $url = self::API_BASE_URL . self::PLUGIN_API_PREFIX . '/secret?' . http_build_query(array(
-            'accountID' => $account_id,
-            'siteUrl'   => $site_url,
-        ));
+        $url = self::APP_BASE_URL . self::PLUGIN_API_PREFIX . '/secret';
         $response = $this->remote_with_retry($url, array(
-            'timeout' => 10,
+            'method'  => 'POST',
+            // The server calls back into this site while we wait, so leave
+            // room for that round trip on slow hosts.
+            'timeout' => 20,
             'headers' => array(
-                'Accept'     => 'application/json',
-                'User-Agent' => 'AllAccessible-WordPress/' . AACB_VERSION,
+                'Accept'       => 'application/json',
+                'Content-Type' => 'application/json',
+                'User-Agent'   => 'AllAccessible-WordPress/' . AACB_VERSION,
             ),
+            'body' => wp_json_encode(array(
+                'accountID'     => $account_id,
+                'siteUrl'       => $site_url,
+                'installToken'  => $this->get_install_token(true),
+                'pluginVersion' => AACB_VERSION,
+                'platform'      => self::PLATFORM_HEADER,
+            )),
         ));
 
         $decoded = $this->decode_json_response($response, '/secret');
+        if (is_wp_error($decoded)) {
+            $data   = $decoded->get_error_data();
+            $status = is_array($data) && isset($data['status']) ? (int) $data['status'] : 0;
+            // 404 = site not registered yet, 502 = our site was not reachable
+            // from AllAccessible right now. Both clear up on their own; try
+            // again shortly in the background instead of waiting for the next
+            // admin click.
+            if (in_array($status, array(404, 502, 429), true) && !wp_next_scheduled('aacb_fetch_plugin_secret_event')) {
+                wp_schedule_single_event(time() + 120, 'aacb_fetch_plugin_secret_event');
+            }
+            return $decoded;
+        }
         if (is_wp_error($decoded)) {
             return $decoded;
         }
@@ -1044,6 +1184,10 @@ class AllAccessible_ApiClient {
         $this->save_option_no_autoload(self::PLUGIN_SECRET_OPTION,    $decoded['pluginSecret']);
         $this->save_option_no_autoload(self::PLUGIN_SECRET_CANON_OPT, $decoded['canonicalSiteUrl']);
         $this->save_option_no_autoload('aacb_plugin_secret_version',  AACB_VERSION);
+
+        // A retry queued by an earlier failure would now repeat the challenge
+        // round trip for nothing.
+        wp_clear_scheduled_hook('aacb_fetch_plugin_secret_event');
 
         return $decoded['pluginSecret'];
     }
@@ -1093,58 +1237,92 @@ class AllAccessible_ApiClient {
     }
 
     /**
-     * Start a scan workflow.
+     * Start a full-site scan and report what the server decided.
+     *
+     * 2.2: this used to be fire-and-forget, so a scan the server refused
+     * (one already in flight, cooldown, plan without full-site scans) still
+     * stamped "Last scan triggered" and told the admin results were coming.
+     * Now it waits for the verdict and records it for the dashboard.
      *
      * @param string $sitemap_url Absolute sitemap URL (may be empty to skip ingest)
      * @param string $viewport    'desktop' | 'mobile' | 'both'
-     * @return array|WP_Error
-     *
-     * @return bool true if dispatched, false if not configured
+     * @return array|false  false = plugin secret not ready yet (caller retries);
+     *                      else { state: queued|unconfirmed|blocked, reason, message, jobId }
      */
-    public function start_scan_workflow_async($sitemap_url = '', $viewport = 'both') {
+    public function start_scan_workflow($sitemap_url = '', $viewport = 'both') {
         $sitemap_url = is_string($sitemap_url) ? esc_url_raw($sitemap_url) : '';
         if (!in_array($viewport, array('desktop', 'mobile', 'both'), true)) {
             $viewport = 'both';
         }
-
-        $secret = get_option(self::PLUGIN_SECRET_OPTION, '');
-        if (empty($secret)) {
+        if (empty(get_option(self::PLUGIN_SECRET_OPTION, ''))) {
             wp_schedule_single_event(time() + 1, 'aacb_fetch_plugin_secret_event');
             return false;
         }
+        $result = $this->signed_app_request(
+            'POST',
+            self::PLUGIN_API_PREFIX . '/scans/start',
+            array('sitemapUrl' => $sitemap_url, 'viewport' => $viewport),
+            false,
+            array('timeout' => 25) // sitemap ingest runs before the crawl starts
+        );
 
-        $account_id  = get_option('aacb_accountID');
-        $canonical   = get_option(self::PLUGIN_SECRET_CANON_OPT) ?: get_site_url();
-        $timestamp   = (string) time();
-        $body        = array('sitemapUrl' => $sitemap_url, 'viewport' => $viewport);
-        $body_string = wp_json_encode($body);
-        $scan_path   = self::PLUGIN_API_PREFIX . '/scans/start';
-        $payload     = 'POST' . "\n" . $scan_path . "\n" . $timestamp . "\n" . $body_string;
-        $signature   = hash_hmac('sha256', $payload, $secret);
+        if (is_wp_error($result) && $result->get_error_code() === 'no_plugin_secret') {
+            return false;
+        }
+        if (is_wp_error($result) && $result->get_error_code() === 'api_request_failed') {
+            // Transport timeout: the request may still be running server-side.
+            // Same outcome the old fire-and-forget path assumed.
+            $outcome = array('state' => 'unconfirmed', 'reason' => '', 'message' => '', 'jobId' => null);
+        } elseif (is_wp_error($result)) {
+            $data    = $result->get_error_data();
+            $status  = is_array($data) && isset($data['status']) ? (int) $data['status'] : 0;
+            $reason  = self::classify_scan_rejection($status, $result->get_error_message());
+            $outcome = array('state' => 'blocked', 'reason' => $reason, 'message' => self::scan_rejection_message($reason), 'jobId' => null);
+        } else {
+            $job_id  = isset($result['jobId']) ? $result['jobId'] : null;
+            $outcome = array('state' => 'queued', 'reason' => '', 'message' => '', 'jobId' => $job_id);
+        }
 
-        wp_remote_post(self::APP_BASE_URL . $scan_path, array(
-            'blocking' => false,   // fire-and-forget — don't wait for response
-            'timeout'  => 5,       // connection setup window only
-            'headers'  => array(
-                'Accept'           => 'application/json',
-                'Content-Type'     => 'application/json',
-                'User-Agent'       => 'AllAccessible-WordPress/' . AACB_VERSION,
-                'X-AAcb-AccountID' => $account_id,
-                'X-AAcb-Timestamp' => $timestamp,
-                'X-AAcb-Signature' => $signature,
-                'X-AAcb-SiteUrl'   => $canonical,
-                'X-AAcb-Platform'  => self::PLATFORM_HEADER,
-            ),
-            'body' => $body_string,
-        ));
-
-        delete_transient(self::CACHE_MANIFEST_SUMMARY . '_draft');
-        delete_transient(self::CACHE_MANIFEST_SUMMARY . '_approved');
-        delete_transient('aacb_cache_audit_aggregation_v1');
+        if ($outcome['state'] !== 'blocked') {
+            delete_transient(self::CACHE_MANIFEST_SUMMARY . '_draft');
+            delete_transient(self::CACHE_MANIFEST_SUMMARY . '_approved');
+            delete_transient('aacb_cache_audit_aggregation_v1');
+            delete_transient('aacb_cache_scan_schedule');
+        }
         update_option('aacb_last_scan_triggered_at', time());
         update_option('aacb_last_scan_sitemap', $sitemap_url);
+        update_option('aacb_last_scan_result', array('state' => $outcome['state'], 'reason' => $outcome['reason']), false);
+        return $outcome;
+    }
 
-        return true;
+    /**
+     * Map a refused /scans/start to a stable reason code. Uses the HTTP status
+     * when the server passes it through, and the message text otherwise
+     * (older servers wrapped every crawler refusal in a 502).
+     */
+    public static function classify_scan_rejection($status, $message) {
+        $m = strtolower((string) $message);
+        if ($status === 409 || strpos($m, 'already in progress') !== false) return 'in_progress';
+        if ($status === 429 || strpos($m, 'window not yet elapsed') !== false || strpos($m, 'rate limit') !== false) return 'cooldown';
+        if ($status === 402 || strpos($m, 'addon') !== false) return 'not_included';
+        if (strpos($m, 'no urls available') !== false) return 'no_pages';
+        return 'error';
+    }
+
+    /** Customer-facing sentence for a scan refusal reason. */
+    public static function scan_rejection_message($reason) {
+        switch ($reason) {
+            case 'in_progress':
+                return __('A scan is already running for this site, so a new one was not started. If this keeps happening, contact support.', 'allaccessible');
+            case 'cooldown':
+                return __('A full-site scan ran recently, and your plan allows one per scan period. You can still rescan a single page from the admin bar while viewing it.', 'allaccessible');
+            case 'not_included':
+                return __('Full-site scans are not included in this site\'s plan.', 'allaccessible');
+            case 'no_pages':
+                return __('No pages were found to scan. Add your sitemap URL and try again.', 'allaccessible');
+            default:
+                return __('The scan could not be started. Try again in a few minutes.', 'allaccessible');
+        }
     }
 
     /**
@@ -1169,13 +1347,18 @@ class AllAccessible_ApiClient {
     /**
      * Read the last-triggered timestamp + sitemap URL for UI display.
      *
-     * @return array { triggeredAt: int|null, sitemapUrl: string|null }
+     * @return array { triggeredAt: int|null, sitemapUrl: string|null, state: string, reason: string }
      */
     public function get_last_scan_meta() {
-        $ts = (int) get_option('aacb_last_scan_triggered_at', 0);
+        $ts  = (int) get_option('aacb_last_scan_triggered_at', 0);
+        $res = get_option('aacb_last_scan_result', array());
+        $res = is_array($res) ? $res : array();
         return array(
             'triggeredAt' => $ts > 0 ? $ts : null,
             'sitemapUrl'  => (string) get_option('aacb_last_scan_sitemap', ''),
+            // '' for requests made before 2.2 recorded the verdict.
+            'state'       => isset($res['state']) ? (string) $res['state'] : '',
+            'reason'      => isset($res['reason']) ? (string) $res['reason'] : '',
         );
     }
 
@@ -1272,6 +1455,9 @@ class AllAccessible_ApiClient {
         );
         if ($body !== null) {
             $args['body'] = $body_string;
+        }
+        if (!empty($opts['timeout'])) {
+            $args['timeout'] = (int) $opts['timeout'];
         }
 
         if (isset($opts['blocking']) && $opts['blocking'] === false) {

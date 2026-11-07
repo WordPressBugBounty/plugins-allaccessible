@@ -3,9 +3,9 @@
 Plugin Name: AllAccessible
 Plugin URI: https://www.allaccessible.org/platform/wordpress/
 Description: Accessibility for WordPress that lands in your pages. A customizable visitor widget on every plan, plus AllAccessible agents that scan your site, draft WCAG fixes, and apply them only after you approve.
-Version: 2.1.8
+Version: 2.2.1
 Requires at least: 5.5
-Tested up to: 7.1
+Tested up to: 7.1.4
 Requires PHP: 7.4
 Author: AllAccessible Team
 Author URI: https://www.allaccessible.org/
@@ -103,6 +103,7 @@ aacb_require_if_exists('inc/DashboardLayout.php');
 // API Integration (Premium Features)
 aacb_require_if_exists('inc/api/SummaryCache.php');
 aacb_require_if_exists('inc/api/ApiClient.php');
+aacb_require_if_exists('inc/api/CredentialChallenge.php');
 aacb_require_if_exists('inc/TierGate.php');
 aacb_require_if_exists('inc/ContextInjector.php');
 aacb_require_if_exists('inc/AgenticFixes/Labels.php');
@@ -117,13 +118,22 @@ aacb_require_if_exists('inc/PostListColumn.php');
 aacb_require_if_exists('inc/PostLinkBackfill.php');
 aacb_require_if_exists('inc/AdminBar.php');
 aacb_require_if_exists('inc/ReviewNudge.php');
+aacb_require_if_exists('inc/StatementPage.php');
+aacb_require_if_exists('inc/GettingStarted.php');
+aacb_require_if_exists('inc/StatementNudge.php');
+aacb_require_if_exists('inc/WhatsNew.php');
 
 // Guard registrations: a skipped file above means its class is absent, so
 // class_exists prevents a fatal here too.
 if (class_exists('AllAccessible_PostListColumn'))   { AllAccessible_PostListColumn::register(); }
+if (class_exists('AllAccessible_CredentialChallenge')) { AllAccessible_CredentialChallenge::register(); }
 if (class_exists('AllAccessible_PostLinkBackfill')) { AllAccessible_PostLinkBackfill::register(); }
 if (class_exists('AllAccessible_AdminBar'))         { AllAccessible_AdminBar::register(); }
 if (class_exists('AllAccessible_ReviewNudge'))      { AllAccessible_ReviewNudge::register(); }
+if (class_exists('AllAccessible_StatementPage'))    { AllAccessible_StatementPage::register(); }
+if (class_exists('AllAccessible_GettingStarted'))   { AllAccessible_GettingStarted::register(); }
+if (class_exists('AllAccessible_StatementNudge'))   { AllAccessible_StatementNudge::register(); }
+if (class_exists('AllAccessible_WhatsNew'))         { AllAccessible_WhatsNew::register(); }
 
 
 /**
@@ -409,22 +419,33 @@ function aacb_start_scan_ajax() {
     $viewport    = isset($_POST['viewport'])    ? sanitize_key($_POST['viewport'])             : 'both';
 
     $client = AllAccessible_ApiClient::get_instance();
-    $dispatched = $client->start_scan_workflow_async($sitemap_url, $viewport);
-
-    if (!$dispatched) {
+    $outcome = $client->start_scan_workflow($sitemap_url, $viewport);
+    if ($outcome === false) {
         $secret = $client->get_plugin_secret();
         if (!empty($secret)) {
-            $dispatched = $client->start_scan_workflow_async($sitemap_url, $viewport);
+            $outcome = $client->start_scan_workflow($sitemap_url, $viewport);
         }
     }
-
-    if (!$dispatched) {
+    if ($outcome === false) {
         wp_send_json_error(__('Still finishing setup — wait a few seconds and try again.', 'allaccessible'), 503);
     }
-
+    if ($outcome['state'] === 'blocked') {
+        // 2.2: the server refused the scan. Say why instead of "Scan started".
+        wp_send_json_error(array('reason' => $outcome['reason'], 'message' => $outcome['message']), 409);
+    }
+    $confirmed = ($outcome['state'] === 'queued');
     wp_send_json_success(array(
         'queued'      => true,
-        'message'     => __('Scan queued. Results appear in 2-5 minutes.', 'allaccessible'),
+        'confirmed'   => $confirmed,
+        'jobId'       => $outcome['jobId'],
+        // 'unconfirmed' = the request timed out on our side; the server may
+        // still be running it. Don't claim it started.
+        'message'     => $confirmed
+            ? __('Scan started. Results appear on the Agentic Fixes page in 2-5 minutes.', 'allaccessible')
+            : __('Scan requested. The server is still confirming it; check back in a few minutes.', 'allaccessible'),
+        'statusLine'  => $confirmed
+            ? __('Scan started just now', 'allaccessible')
+            : __('Scan requested just now', 'allaccessible'),
         'triggeredAt' => time(),
         'sitemapUrl'  => $sitemap_url,
     ));

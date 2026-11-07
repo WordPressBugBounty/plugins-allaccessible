@@ -28,6 +28,10 @@ class AllAccessible_DashboardBanner {
         add_action('wp_ajax_aacb_dismiss_setup_notice', array($this, 'dismiss_notice'));
     }
 
+    // 2.2.1: the statement reminder moved to inc/StatementNudge.php (no 7-day gate,
+    // shows on plugin screens too). The old aacb_statement_notice_dismissed option
+    // is still honored there.
+
     /**
      * Show setup notice if wizard not completed
      */

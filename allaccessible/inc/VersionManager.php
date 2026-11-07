@@ -30,7 +30,12 @@ class AllAccessible_VersionManager {
         // If version has changed, run upgrade routines
         if (version_compare($installed_version, AACB_VERSION, '<')) {
             self::run_upgrade_routines($installed_version);
-            
+
+            // Queue the release-notes dialog for real upgrades (never fresh installs).
+            if (class_exists('AllAccessible_WhatsNew')) {
+                try { AllAccessible_WhatsNew::on_upgrade($installed_version, AACB_VERSION); } catch (\Throwable $e) { /* swallow */ }
+            }
+
             // Update stored version number
             update_option('aacb_version', AACB_VERSION);
         }

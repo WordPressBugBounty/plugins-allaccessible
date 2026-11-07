@@ -163,43 +163,68 @@ final class AllAccessible_ImageManager_Page {
                     <?php esc_html_e('AllAccessible AI suggests descriptive alt text for every image on your site. Review and approve, or edit before it goes live.', 'allaccessible'); ?>
                 </p>
             </div>
-            <a href="https://app.allaccessible.org" target="_blank" rel="noopener" class="aacx-v2__btn aacx-v2__btn--secondary">
+            <a href="<?php echo esc_url(aacb_app_url('image-manager')); ?>" target="_blank" rel="noopener" class="aacx-v2__btn aacx-v2__btn--secondary">
                 <?php esc_html_e('Open full dashboard', 'allaccessible'); ?>
                 <span aria-hidden="true">→</span>
             </a>
         </header>
+        <hr class="wp-header-end">
         <?php
     }
 
     /* ─── Hero stats ──────────────────────────────────────────────────── */
 
     private static function render_stats($stats) {
-        $total   = (int) ($stats['total']          ?? 0);
-        $missing = (int) ($stats['missing']        ?? 0);
-        $ai      = (int) ($stats['aiGenerated']    ?? 0);
-        $manual  = (int) ($stats['manualOverride'] ?? 0);
+        $total    = (int) ($stats['total']       ?? 0);
+        $missing  = (int) ($stats['missing']     ?? 0);
+        $ai       = (int) ($stats['aiGenerated'] ?? 0);
         $with_alt = max(0, $total - $missing);
         $pct      = $total > 0 ? (int) round(($with_alt / $total) * 100) : 0;
-        $ai_authored = $ai;
-        $num = 'font-family:var(--aacx-font-mono);font-weight:var(--aacx-weight-bold);color:var(--aacx-text-strong);';
-        $dot = '<span aria-hidden="true" style="color:var(--aacx-border);">·</span>';
+        $covered  = $pct >= 80;
         ?>
-        <div class="aacx-v2__card aacx-v2__card--elevated" style="margin-bottom:var(--aacx-space-6);">
-            <div class="aacx-v2__row" style="flex-wrap:wrap;align-items:center;gap:var(--aacx-space-2) var(--aacx-space-4);padding:var(--aacx-space-4) var(--aacx-space-5);font-size:var(--aacx-text-sm);color:var(--aacx-text);">
-                <span><span style="<?php echo esc_attr($num); ?>"><?php echo esc_html(number_format_i18n($total)); ?></span> <?php esc_html_e('images', 'allaccessible'); ?></span>
-                <?php echo $dot; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped — static markup ?>
-                <span class="<?php echo $pct >= 80 ? 'aacx-v2__stat-trend--up' : ''; ?>">
-                    <span style="<?php echo esc_attr($num); ?>"><?php echo esc_html(number_format_i18n($with_alt)); ?></span>
-                    <?php esc_html_e('with alt text', 'allaccessible'); ?>
-                    <span style="color:var(--aacx-text-muted);">(<?php /* translators: %d = percentage */ printf(esc_html__('%d%%', 'allaccessible'), (int) $pct); ?>)</span>
+        <div class="aacb-tiles" aria-label="<?php esc_attr_e('Image alt text at a glance', 'allaccessible'); ?>">
+            <div class="aacb-tile">
+                <span class="aacb-tile__label"><?php esc_html_e('Images on your site', 'allaccessible'); ?></span>
+                <span class="aacb-tile__value"><?php echo esc_html(number_format_i18n($total)); ?></span>
+                <span class="aacb-tile__status"><?php esc_html_e('Discovered by scans', 'allaccessible'); ?></span>
+            </div>
+            <div class="aacb-tile">
+                <span class="aacb-tile__label"><?php esc_html_e('With alt text', 'allaccessible'); ?></span>
+                <span class="aacb-tile__value">
+                    <?php echo esc_html(number_format_i18n($with_alt)); ?>
+                    <span class="aacb-tile__unit"><?php
+                        /* translators: %s = total number of images */
+                        printf(esc_html__('of %s', 'allaccessible'), esc_html(number_format_i18n($total)));
+                    ?></span>
                 </span>
-                <?php echo $dot; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped — static markup ?>
-                <span style="display:inline-flex;align-items:center;gap:var(--aacx-space-2);">
-                    <span style="<?php echo esc_attr($num); ?>"><?php echo esc_html(number_format_i18n($ai_authored)); ?></span>
-                    <span class="aacx-v2__ai-badge" style="font-size:0.625rem;padding:0 var(--aacx-space-2);">
-                        <?php esc_html_e('AI-authored', 'allaccessible'); ?>
-                    </span>
-                </span>
+                <div class="aacb-meter" role="img" aria-label="<?php
+                    /* translators: %d = percentage of images that have alt text */
+                    echo esc_attr(sprintf(__('%d percent of images have alt text', 'allaccessible'), $pct));
+                ?>">
+                    <span class="aacb-meter__fill <?php echo $covered ? 'aacb-meter__fill--ok' : 'aacb-meter__fill--warn'; ?>" style="width:<?php echo (int) $pct; ?>%;"></span>
+                </div>
+                <?php if ($total === 0) : ?>
+                <span class="aacb-tile__status"><?php esc_html_e('Nothing scanned yet', 'allaccessible'); ?></span>
+                <?php else : ?>
+                <span class="aacb-tile__status <?php echo $covered ? 'aacb-tile__status--ok' : 'aacb-tile__status--warn'; ?>"><?php
+                    /* translators: %d = percentage of images that have alt text */
+                    printf(esc_html__('%d%% covered', 'allaccessible'), $pct);
+                ?></span>
+                <?php endif; ?>
+            </div>
+            <div class="aacb-tile">
+                <span class="aacb-tile__label"><?php esc_html_e('Missing alt text', 'allaccessible'); ?></span>
+                <span class="aacb-tile__value"><?php echo esc_html(number_format_i18n($missing)); ?></span>
+                <?php if ($missing > 0) : ?>
+                    <span class="aacb-tile__status aacb-tile__status--warn"><?php esc_html_e('Screen readers skip these', 'allaccessible'); ?></span>
+                <?php else : ?>
+                    <span class="aacb-tile__status aacb-tile__status--ok"><?php esc_html_e('Nothing missing', 'allaccessible'); ?></span>
+                <?php endif; ?>
+            </div>
+            <div class="aacb-tile">
+                <span class="aacb-tile__label"><?php esc_html_e('AI-authored', 'allaccessible'); ?> <span aria-hidden="true">✦</span></span>
+                <span class="aacb-tile__value"><?php echo esc_html(number_format_i18n($ai)); ?></span>
+                <span class="aacb-tile__status aacb-tile__status--ai"><?php esc_html_e('Written by AllAccessible agents', 'allaccessible'); ?></span>
             </div>
         </div>
         <?php
@@ -396,27 +421,25 @@ final class AllAccessible_ImageManager_Page {
         $used   = (int) ($ai_quota->altTextUsed ?? 0);
         $max    = (int) ($ai_quota->altTextMax ?? 10);
         ?>
-        <div class="aacb-ai-preview-banner aacx-v2__card" style="margin-bottom: var(--aacx-space-6); padding: var(--aacx-space-5); background: linear-gradient(135deg, rgba(139,92,246,0.04), rgba(99,102,241,0.04)); border: 1px solid var(--aacx-slate-200);">
-            <div style="display: flex; justify-content: space-between; align-items: center; gap: var(--aacx-space-4); flex-wrap: wrap;">
-                <div>
-                    <div class="aacx-v2__page-eyebrow" style="color: #6d28d9;">
-                        <span aria-hidden="true">✦</span> <?php esc_html_e('AllAccessible AI · Free preview', 'allaccessible'); ?>
-                    </div>
-                    <h2 style="margin: 4px 0 6px; font-size: 1.1rem;">
-                        <?php printf(
-                            esc_html__('You\'ve used %1$d of %2$d preview alt-texts on this site', 'allaccessible'),
-                            $used, $max
-                        ); ?>
-                    </h2>
-                    <p style="margin: 0; font-size: var(--aacx-text-sm); color: var(--aacx-text-muted); max-width: 60ch;">
-                        <?php esc_html_e('Real AI output, drafted for your real images. Upgrade to unlock unlimited alt-text generation for every image on your site.', 'allaccessible'); ?>
-                    </p>
-                </div>
-                <a href="https://app.allaccessible.org/billing" target="_blank" rel="noopener" class="aacx-v2__btn aacx-v2__btn--primary">
-                    <?php esc_html_e('Unlock unlimited', 'allaccessible'); ?>
-                    <span aria-hidden="true">→</span>
-                </a>
+        <div class="aacb-ai-preview">
+            <div>
+                <p class="aacb-ai-preview__eyebrow">
+                    <span aria-hidden="true">✦</span> <?php esc_html_e('AllAccessible AI · Free preview', 'allaccessible'); ?>
+                </p>
+                <h2 class="aacb-ai-preview__title">
+                    <?php printf(
+                        esc_html__('You\'ve used %1$d of %2$d preview alt-texts on this site', 'allaccessible'),
+                        $used, $max
+                    ); ?>
+                </h2>
+                <p class="aacb-ai-preview__desc">
+                    <?php esc_html_e('Real AI output, drafted for your real images. Upgrade to unlock unlimited alt-text generation for every image on your site.', 'allaccessible'); ?>
+                </p>
             </div>
+            <a href="https://app.allaccessible.org/billing" target="_blank" rel="noopener" class="aacx-v2__btn aacx-v2__btn--primary">
+                <?php esc_html_e('Unlock unlimited', 'allaccessible'); ?>
+                <span aria-hidden="true">→</span>
+            </a>
         </div>
         <?php
     }
@@ -451,7 +474,7 @@ final class AllAccessible_ImageManager_Page {
             endforeach; ?>
         </div>
         <?php if ($idx > $max) : ?>
-            <div class="aacb-locked-cta" style="margin-top: var(--aacx-space-5); text-align: center; padding: var(--aacx-space-6); background: var(--aacx-bg-secondary, #f8fafc); border-radius: var(--aacx-radius); border: 1px dashed var(--aacx-slate-300);">
+            <div class="aacb-locked-cta">
                 <p style="margin: 0 0 var(--aacx-space-3); font-weight: var(--aacx-weight-semibold);">
                     <span aria-hidden="true">✦</span>
                     <?php printf(
@@ -480,10 +503,10 @@ final class AllAccessible_ImageManager_Page {
                 </svg>
                 <h2 class="aacx-v2__empty-title"><?php esc_html_e('No images discovered yet', 'allaccessible'); ?></h2>
                 <p style="max-width:46ch;margin:0 auto var(--aacx-space-5);">
-                    <?php esc_html_e('Scan your site to discover images. AllAccessible AI writes alt text for each one automatically. You can review or override any entry from this page.', 'allaccessible'); ?>
+                    <?php esc_html_e('Run a site scan to discover images. AllAccessible agents write alt text for each one; you review or edit it here.', 'allaccessible'); ?>
                 </p>
-                <a href="https://app.allaccessible.org" target="_blank" rel="noopener" class="aacx-v2__btn aacx-v2__btn--primary">
-                    <?php esc_html_e('Scan your site to discover images', 'allaccessible'); ?>
+                <a href="<?php echo esc_url(admin_url('admin.php?page=allaccessible#aacb-scan-panel')); ?>" class="aacx-v2__btn aacx-v2__btn--primary">
+                    <?php esc_html_e('Scan your site', 'allaccessible'); ?>
                 </a>
             </div>
         </div>
@@ -543,6 +566,7 @@ final class AllAccessible_ImageManager_Page {
                     <h2 id="aacb-edit-alt-title" style="margin:0;font-size:var(--aacx-text-xl);"><?php esc_html_e('Edit alt text', 'allaccessible'); ?></h2>
                     <button type="button" class="aacx-v2__btn aacx-v2__btn--ghost aacx-v2__btn--sm" id="aacb-edit-alt-close" aria-label="<?php esc_attr_e('Close', 'allaccessible'); ?>">×</button>
                 </header>
+                <hr class="wp-header-end">
 
                 <div style="padding:var(--aacx-space-6);display:flex;flex-direction:column;gap:var(--aacx-space-4);">
                     <div style="background:var(--aacx-slate-100);border-radius:var(--aacx-radius-md);overflow:hidden;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;">
