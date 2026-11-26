@@ -41,7 +41,7 @@ class AllAccessible_OnboardingWizard {
      * Register hidden wizard page (not in menu)
      */
     public function register_wizard_page() {
-        add_submenu_page(
+        $hook = add_submenu_page(
             null, // No parent = hidden from menu
             __('AllAccessible Setup', 'allaccessible'),
             __('Setup', 'allaccessible'),
@@ -49,6 +49,22 @@ class AllAccessible_OnboardingWizard {
             'allaccessible-wizard',
             array($this, 'render_wizard')
         );
+        if ($hook) {
+            add_action('load-' . $hook, array($this, 'set_page_title'));
+        }
+    }
+
+    /**
+     * Hidden pages have no menu entry, so core leaves the global $title null
+     * and admin-header.php passes it to strip_tags() before the doctype.
+     * On PHP 8.1+ that is a deprecation notice printed ahead of <!DOCTYPE>,
+     * which drops the whole screen into quirks mode when errors display.
+     */
+    public function set_page_title() {
+        global $title;
+        if (empty($title)) {
+            $title = __('AllAccessible Setup', 'allaccessible');
+        }
     }
 
     /**
@@ -569,9 +585,9 @@ class AllAccessible_OnboardingWizard {
             }
 
             function showStep(step) {
-                $('.wizard-step').attr('hidden', true);
+                $('.wizard-step').prop('hidden', true);
                 var $target = $('#wizard-step-' + step);
-                $target.removeAttr('hidden');
+                $target.prop('hidden', false);
 
                 // Update stepper
                 var stepperPos = stepMap[step] || 1;
@@ -580,7 +596,7 @@ class AllAccessible_OnboardingWizard {
                 // Move focus to the new step's heading for screen-reader users
                 var $heading = $('#wizard-step-' + step + '-heading');
                 if ($heading.length) {
-                    setTimeout(function() { $heading.focus(); }, 50);
+                    setTimeout(function() { $heading.trigger('focus'); }, 50);
                 }
 
                 // Scroll to top of wizard

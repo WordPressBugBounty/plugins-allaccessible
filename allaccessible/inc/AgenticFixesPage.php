@@ -1233,7 +1233,7 @@ final class AllAccessible_AgenticFixes_Page {
                 const next = e.key === 'ArrowRight'
                     ? (i + 1) % $tabs.length
                     : (i - 1 + $tabs.length) % $tabs.length;
-                $tabs.eq(next).focus()[0].click();
+                $tabs.eq(next).trigger('focus')[0].click();
             });
 
             /* ─── Legacy modal wiring — kept for other surfaces ─── */

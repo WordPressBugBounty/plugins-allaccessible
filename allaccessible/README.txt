@@ -4,9 +4,9 @@ Author URI: https://www.allaccessible.org/
 Contributors: allaccessible
 Tags: accessibility, wcag, ada, accessibility widget, eaa
 Requires at least: 5.5
-Tested up to: 7.1.4
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 2.2.1
+Stable tag: 2.2.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -250,6 +250,13 @@ The free accessibility widget runs entirely in the visitor's browser and adjusts
 
 == Changelog ==
 
+
+
+= 2.2.2 =
+* Tested with WordPress 7.2.
+* Setup wizard: fixed a PHP notice that could appear above the page and disturb its layout on sites that display debug messages.
+* Setup wizard and Agentic Fixes: step switching and keyboard focus now use the current jQuery methods, ahead of the jQuery update planned for a future WordPress release.
+* Plugin header now declares the GPLv2-or-later license, matching the readme.
 
 = 2.2.1 =
 * What's new in 2.2, in the plugin. After an update, a short release-notes dialog on the AllAccessible overview walks you through what changed, starting with your accessibility statement page. Reopen it any time from the "What's new" button in the page header.
