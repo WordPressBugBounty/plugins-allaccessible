@@ -193,9 +193,22 @@ final class AllAccessible_AgenticFixes_Page {
 
                   if ($hero_site_score !== null) {
                       $score_int = (int) round((float) $hero_site_score);
+                      // Same open count the Overview verdict uses (drafts + issues
+                      // that need a manual fix), so a 92 never reads "nothing open"
+                      // while the Overview says "N issues left".
+                      $task_stats  = $client->get_task_stats();
+                      $manual_open = (is_array($task_stats) && !empty($task_stats['has_audit_data']))
+                          ? (int) ($task_stats['manual_required_count'] ?? 0) : 0;
+                      $open_issues = $pending + $manual_open;
                       if ($score_int >= 90) {
-                          $score_status = __('Nothing open on checked pages', 'allaccessible');
-                          $score_mod    = 'ok';
+                          $score_status = $open_issues > 0
+                              ? sprintf(
+                                  /* translators: %s: number of open issues */
+                                  _n('Looking good, %s issue left', 'Looking good, %s issues left', $open_issues, 'allaccessible'),
+                                  number_format_i18n($open_issues)
+                              )
+                              : __('Nothing open on checked pages', 'allaccessible');
+                          $score_mod    = $open_issues > 0 ? '' : 'ok';
                       } elseif ($score_int >= 75) {
                           $score_status = __('A few fixes to go', 'allaccessible');
                           $score_mod    = '';

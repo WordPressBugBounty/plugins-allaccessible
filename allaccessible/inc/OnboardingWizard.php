@@ -509,7 +509,9 @@ class AllAccessible_OnboardingWizard {
                                     'context'          => 'wizard',
                                     'heading'          => '', // step section already renders the H2 — avoid a duplicate
                                     'description'      => __('AllAccessible automatically finds every published page on your site — no sitemap needed. Start your first scan below; you can re-run it any time from the Agentic Fixes page.', 'allaccessible'),
-                                    'success_redirect' => admin_url('admin.php?page=allaccessible'),
+                                    // Stay on the wizard so the admin can continue to the
+                                    // statement step; redirecting here skipped step 3.
+                                    'success_redirect' => '',
                                     'compact'          => true,
                                 ));
                             }
@@ -900,8 +902,8 @@ class AllAccessible_OnboardingWizard {
                 });
             });
 
-            // Initialize stepper on load
-            updateStepper(1);
+            // Initial stepper state is server-rendered (step 1 active); the
+            // resume branch above moves it to step 2 for linked accounts.
         });
         </script>
         <?php

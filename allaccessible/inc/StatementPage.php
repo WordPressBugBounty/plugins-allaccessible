@@ -376,7 +376,18 @@ class AllAccessible_StatementPage {
                                 <?php endif; ?>
                             </p>
                             <p class="aacb-done__meta">
-                                <a href="<?php echo esc_url($s['page']['url']); ?>" target="_blank" rel="noopener"><?php echo esc_html($s['page']['url']); ?></a>
+                                <?php if ($s['published']) : ?>
+                                    <a href="<?php echo esc_url($s['page']['url']); ?>" target="_blank" rel="noopener"><?php echo esc_html($s['page']['url']); ?></a>
+                                <?php else :
+                                    // A draft's permalink is the raw ?page_id=N form; show the
+                                    // title and link to the logged-in preview instead.
+                                    $aacb_title   = $s['page']['title'] !== '' ? $s['page']['title'] : __('Accessibility statement', 'allaccessible');
+                                    $aacb_preview = function_exists('get_preview_post_link') ? (string) get_preview_post_link((int) $s['page']['id']) : '';
+                                ?>
+                                    <a href="<?php echo esc_url($aacb_preview !== '' ? $aacb_preview : $s['edit_url']); ?>" target="_blank" rel="noopener"><?php
+                                        /* translators: %s: statement page title */
+                                        echo esc_html(sprintf(__('Preview “%s”', 'allaccessible'), $aacb_title)); ?></a>
+                                <?php endif; ?>
                                 <?php if ($s['published'] && $s['registered']) : ?>
                                     · <?php esc_html_e('visitors reach it from the accessibility menu', 'allaccessible'); ?>
                                 <?php elseif (!$s['published']) : ?>

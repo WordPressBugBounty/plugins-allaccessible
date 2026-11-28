@@ -411,11 +411,27 @@ if (!function_exists('aacb_render_overview_hero')) {
                 : (((int) ($extras['active_fixes'] ?? 0)) > 0 ? __('Applied by AllAccessible agents', 'allaccessible') : __('Nothing approved yet', 'allaccessible')),
             'tone'   => ($pending > 0) ? 'warn' : 'ai',
         );
+        // The tile total mixes two kinds of work; say which is which so it
+        // agrees with the "N fixes are ready for your review" strip.
+        if ($pending > 0 && $manual > 0) {
+            $waiting_status = sprintf(
+                /* translators: 1: fixes waiting for approval, 2: issues that need a manual fix */
+                _n('%1$s to approve · %2$s needs a manual fix', '%1$s to approve · %2$s need a manual fix', $manual, 'allaccessible'),
+                number_format_i18n($pending),
+                number_format_i18n($manual)
+            );
+        } elseif ($pending > 0) {
+            /* translators: %s: fixes waiting for approval */
+            $waiting_status = sprintf(_n('%s fix to approve', '%s fixes to approve', $pending, 'allaccessible'), number_format_i18n($pending));
+        } else {
+            /* translators: %s: issues that need a manual fix */
+            $waiting_status = sprintf(_n('%s needs a manual fix', '%s need a manual fix', $manual, 'allaccessible'), number_format_i18n($manual));
+        }
         $tiles[] = array(
             'label'  => __('Waiting for a person', 'allaccessible'),
             'value'  => number_format_i18n($open_issues),
             'unit'   => '',
-            'status' => $open_issues > 0 ? __('Needs your review', 'allaccessible') : __('Queue is clear', 'allaccessible'),
+            'status' => $open_issues > 0 ? $waiting_status : __('Queue is clear', 'allaccessible'),
             'tone'   => $open_issues > 0 ? 'warn' : 'ok',
         );
         if ($img_total > 0) {

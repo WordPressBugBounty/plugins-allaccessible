@@ -6,7 +6,7 @@ Tags: accessibility, wcag, ada, accessibility widget, eaa
 Requires at least: 5.5
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 2.2.2
+Stable tag: 2.2.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -251,6 +251,9 @@ The free accessibility widget runs entirely in the visitor's browser and adjusts
 == Changelog ==
 
 
+
+= 2.2.3 =
+* Fixes and improvements to setup and the dashboard.
 
 = 2.2.2 =
 * Tested with WordPress 7.2.

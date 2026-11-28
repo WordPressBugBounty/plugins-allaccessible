@@ -378,7 +378,9 @@ class AllAccessible_SettingsPage {
             if (isset($aacb_hero_manifest) && is_array($aacb_hero_manifest)) {
                 $cs = is_array($aacb_hero_manifest['countsByStatus'] ?? null) ? $aacb_hero_manifest['countsByStatus'] : array();
                 $extras_hero['pending_fixes'] = (int) ($cs['draft']    ?? 0);
-                $extras_hero['active_fixes']  = (int) ($cs['approved'] ?? 0);
+                // The AllAccessible API keeps legacy 'active' rows separate and
+                // supplies the combined live count as 'active' (approved + active).
+                $extras_hero['active_fixes']  = (int) ($aacb_hero_manifest['active'] ?? (($cs['approved'] ?? 0) + ($cs['active'] ?? 0)));
             }
             if (is_array($aacb_hero_task_stats) && !empty($aacb_hero_task_stats['has_audit_data'])) {
                 $extras_hero['has_task_data']         = true;
@@ -459,6 +461,7 @@ class AllAccessible_SettingsPage {
             <hr class="wp-header-end">
 
             <?php if (class_exists('AllAccessible_StatementNudge')) { AllAccessible_StatementNudge::render_inline(); } ?>
+            <?php if (class_exists('AllAccessible_ReviewNudge')) { AllAccessible_ReviewNudge::render_inline(); } ?>
 
             <?php if ($has_account) : ?>
                 <?php

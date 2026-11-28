@@ -117,16 +117,38 @@ class AllAccessible_StatementNudge {
             var box = document.querySelector('.aacb-statement-nudge');
             if (!box) return;
             var sent = false;
+            // Resolves true only when the server saved the dismissal. A stale
+            // nonce (tab left open past its lifetime) or a network blip used to
+            // fail silently: the box vanished and came back on the next load.
             function dismiss() {
-                if (sent) return; sent = true;
+                if (sent) return Promise.resolve(true);
+                sent = true;
                 var fd = new FormData();
                 fd.append('action', '<?php echo esc_js(self::AJAX_ACTION); ?>');
                 fd.append('_ajax_nonce', box.getAttribute('data-nonce'));
                 fd.append('nudge_act', 'dismiss');
-                fetch(box.getAttribute('data-ajax'), { method: 'POST', credentials: 'same-origin', keepalive: true, body: fd });
+                return fetch(box.getAttribute('data-ajax'), { method: 'POST', credentials: 'same-origin', keepalive: true, body: fd })
+                    .then(function (r) { return r.ok; })
+                    .catch(function () { return false; });
             }
             box.addEventListener('click', function (e) {
-                if (e.target.closest('.aacb-statement-nudge__later')) { dismiss(); box.remove(); }
+                if (e.target.closest('.aacb-statement-nudge__later')) {
+                    box.hidden = true;
+                    dismiss().then(function (ok) {
+                        if (ok) { box.remove(); return; }
+                        sent = false;
+                        box.hidden = false;
+                        var m = box.querySelector('.aacb-statement-nudge__err');
+                        if (!m) {
+                            m = document.createElement('p');
+                            m.className = 'aacb-statement-nudge__err';
+                            m.setAttribute('role', 'alert');
+                            m.style.margin = '0.5em 0';
+                            box.appendChild(m);
+                        }
+                        m.textContent = '<?php echo esc_js(__('That did not save. Reload the page and try again.', 'allaccessible')); ?>';
+                    });
+                }
                 else if (e.target.closest('.notice-dismiss')) { dismiss(); }
             });
         })();

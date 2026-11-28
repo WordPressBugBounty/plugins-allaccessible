@@ -184,12 +184,15 @@ final class AllAccessible_ScanTriggerPanel {
                   </p>
               </div>
 
-              <div class="aacb-scan-done-state aacb-scan-trigger-banner-ok aacx-v2__banner aacx-v2__banner--ok aacx-hidden" style="margin-top: var(--aacx-space-4);">
+              <div class="aacb-scan-done-state aacb-scan-trigger-banner-ok aacx-v2__banner aacx-v2__banner--ok aacx-hidden" role="status" style="margin-top: var(--aacx-space-4);">
                   <div>
                       <span aria-hidden="true">✓</span>
-                      <strong class="aacb-scan-pages-final">0</strong>
-                      <?php esc_html_e('pages scanned. Accessibility scores appear in your Pages list within a minute or two as the AI finishes reviewing.', 'allaccessible'); ?>
-                      <a href="<?php echo esc_url(admin_url('edit.php?post_type=page')); ?>" style="margin-left: var(--aacx-space-2);">
+                      <span class="aacb-scan-done-msg"><strong class="aacb-scan-pages-final">0</strong>
+                      <?php esc_html_e('pages scanned. Accessibility scores appear in your Pages list within a minute or two as the AI finishes reviewing.', 'allaccessible'); ?></span>
+                      <a class="aacb-scan-done-link" href="<?php echo esc_url(admin_url('edit.php?post_type=page')); ?>"
+                         data-fixes-url="<?php echo esc_url(admin_url('admin.php?page=aacb-agentic-fixes')); ?>"
+                         data-fixes-label="<?php echo esc_attr(__('Open Agentic Fixes', 'allaccessible') . ' →'); ?>"
+                         style="margin-left: var(--aacx-space-2);">
                           <?php esc_html_e('Open Pages list', 'allaccessible'); ?> →
                       </a>
                   </div>
@@ -275,11 +278,12 @@ final class AllAccessible_ScanTriggerPanel {
                     if (resp.data && resp.data.queued) {
                         $p.removeData('scan-retried');
                         $p.find('.aacb-scan-progress').addClass('aacx-hidden');
-                        $p.find('.aacb-scan-pages-final').text('—');
                         // Server picks the copy: "started" only when it confirmed
                         // the job, "requested" when our request timed out first.
                         $p.find('.aacb-scan-done-state').removeClass('aacx-hidden')
-                            .find('p').text(resp.data.message || '<?php echo esc_js(__('Scan started. Results appear on the Agentic Fixes page in 2-5 minutes.', 'allaccessible')); ?>');
+                            .find('.aacb-scan-done-msg').text(resp.data.message || '<?php echo esc_js(__('Scan started. Results appear on the Agentic Fixes page in 2-5 minutes.', 'allaccessible')); ?>');
+                        const $lnk = $p.find('.aacb-scan-done-link');
+                        $lnk.attr('href', $lnk.data('fixes-url')).text($lnk.data('fixes-label'));
                         $p.find('.aacb-scan-last-triggered').text(resp.data.statusLine || '<?php echo esc_js(__('Scan started just now', 'allaccessible')); ?>');
                         $btn.prop('disabled', false).text(($btn.data('again-label') || '<?php echo esc_js(__('Run scan again', 'allaccessible')); ?>'));
                         if (redirect) setTimeout(function() { window.location.href = redirect; }, 2500);

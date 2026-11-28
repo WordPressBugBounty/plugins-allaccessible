@@ -12,13 +12,15 @@ final class AllAccessible_ReviewNudge {
     const REVIEW_URL     = 'https://wordpress.org/support/plugin/allaccessible/reviews/#new-post';
     const FEEDBACK_URL   = 'https://www.allaccessible.org/feedback';
     const MIN_AGE_DAYS   = 14;
-    const SNOOZE_DAYS    = 14;
+    const SNOOZE_DAYS    = 30;
     const AJAX_ACTION    = 'aacb_review_nudge_action';
     const MOMENT_OPT     = 'aacb_review_moment'; // ['kind'=>..., 'at'=>ts] of the first "it worked" moment
 
     public static function register() {
         add_action('admin_init', array(__CLASS__, 'stamp_first_seen'));
-        add_action('admin_notices', array(__CLASS__, 'maybe_render'));
+        // Rendered inline on the Overview only (SettingsPage calls
+        // render_inline()). It used to hook admin_notices and appear on every
+        // other AllAccessible screen, the Plugins list and the Dashboard.
         add_action('wp_ajax_' . self::AJAX_ACTION, array(__CLASS__, 'ajax_handle'));
     }
 
@@ -31,7 +33,7 @@ final class AllAccessible_ReviewNudge {
     /**
      * Record the first moment the plugin visibly did something for this site
      * (first approved fix applied, first scan that returned a score). The
-     * nudge then shows on the next AllAccessible page regardless of install
+     * nudge then shows on the next Overview visit regardless of install
      * age. Stamped once; later calls are no-ops.
      */
     public static function mark_moment(string $kind): void {
@@ -39,62 +41,105 @@ final class AllAccessible_ReviewNudge {
         update_option(self::MOMENT_OPT, array('kind' => sanitize_key($kind), 'at' => time()), false);
     }
 
+    /** Per-user state. The older site-wide option is still honored for "done". */
+    private static function user_state(): array {
+        $state = get_user_meta(get_current_user_id(), self::OPTION, true);
+        return is_array($state) ? $state : array();
+    }
+
+    /**
+     * Pure visibility rule (no WordPress calls) so it can be unit-tested.
+     *
+     * @param array $ctx can_manage(bool), user_state(array), site_state(array),
+     *                   moment_at(int), first_seen(int), now(int)
+     */
+    public static function evaluate(array $ctx): bool {
+        if (empty($ctx['can_manage'])) return false;
+        $site = isset($ctx['site_state']) && is_array($ctx['site_state']) ? $ctx['site_state'] : array();
+        if (!empty($site['done'])) return false;
+        $user = isset($ctx['user_state']) && is_array($ctx['user_state']) ? $ctx['user_state'] : array();
+        $now  = isset($ctx['now']) ? (int) $ctx['now'] : time();
+        if (!empty($user['done'])) return false;
+        if (!empty($user['snooze_until']) && $now < (int) $user['snooze_until']) return false;
+
+        // Age gate, unless the plugin has already delivered a visible win
+        // (first approved fix / first scored scan); then ask right away.
+        if (empty($ctx['moment_at'])) {
+            $first = isset($ctx['first_seen']) ? (int) $ctx['first_seen'] : 0;
+            if ($first === 0) return false; // not stamped yet
+            if ($now - $first < self::MIN_AGE_DAYS * DAY_IN_SECONDS) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Pure state transition for an answer. Any answer ends the nudge for
+     * this user except the first "Maybe later", which snoozes once.
+     */
+    public static function next_state(array $state, string $act, int $now): array {
+        switch ($act) {
+            case 'sentiment': // Great / Could be better: answered. The follow-up step still shows on this view.
+            case 'review':    // clicked the wp.org review link
+            case 'done':      // "I already did"
+            case 'feedback':  // sent the inline feedback
+            case 'close':     // the × button
+                $state['done'] = true;
+                break;
+            case 'snooze':    // "Maybe later": once, then done
+                if (!empty($state['snoozed_once'])) {
+                    $state['done'] = true;
+                } else {
+                    $state['snoozed_once'] = true;
+                    $state['snooze_until'] = $now + self::SNOOZE_DAYS * DAY_IN_SECONDS;
+                }
+                break;
+        }
+        return $state;
+    }
+
     /**
      * Should the nudge show right now?
      */
     private static function should_show(): bool {
         if (!current_user_can('manage_options')) return false;
-
-        // Screen gate first — only AllAccessible pages + Plugins + Dashboard.
-        // Checked before any option reads so unrelated admin pages don't
-        // pay for three non-autoloaded option queries.
-        $screen = function_exists('get_current_screen') ? get_current_screen() : null;
-        $id = $screen ? (string) $screen->id : '';
-        $allowed = (strpos($id, 'allaccessible') !== false)
-            || in_array($id, array('plugins', 'dashboard'), true);
-        if (!$allowed) return false;
-
-        // State check: done forever, or snoozed into the future.
-        $state = get_option(self::OPTION, array());
-        if (!empty($state['done'])) return false;
-        if (!empty($state['snooze_until']) && time() < (int) $state['snooze_until']) return false;
-
-        // Age gate, unless the plugin has already delivered a visible win
-        // (first approved fix / first scored scan) — then ask right away.
         $moment = get_option(self::MOMENT_OPT);
-        if (empty($moment['at'])) {
-            $first = (int) get_option(self::FIRST_SEEN_OPT, 0);
-            if ($first === 0) return false; // not stamped yet
-            if (time() - $first < self::MIN_AGE_DAYS * DAY_IN_SECONDS) return false;
-        }
-
-        return true;
+        return self::evaluate(array(
+            'can_manage' => true,
+            'site_state' => (array) get_option(self::OPTION, array()),
+            'user_state' => self::user_state(),
+            'moment_at'  => is_array($moment) ? (int) ($moment['at'] ?? 0) : 0,
+            'first_seen' => (int) get_option(self::FIRST_SEEN_OPT, 0),
+            'now'        => time(),
+        ));
     }
 
-    public static function maybe_render() {
+    /** Overview card, printed by SettingsPage right under the page header. */
+    public static function render_inline() {
         if (!self::should_show()) return;
 
         $nonce = wp_create_nonce(self::AJAX_ACTION);
         $ajax  = admin_url('admin-ajax.php');
         ?>
-        <div class="notice notice-info is-dismissible aacb-review-nudge"
+        <div class="aacx-v2__card aacb-review-nudge" role="region"
+             aria-label="<?php esc_attr_e('How\'s your experience with AllAccessible so far?', 'allaccessible'); ?>"
              data-nonce="<?php echo esc_attr($nonce); ?>"
              data-ajax="<?php echo esc_url($ajax); ?>"
-             data-review-url="<?php echo esc_url(self::REVIEW_URL); ?>"
-             style="border-left-color:#7c3aed;">
+             data-review-url="<?php echo esc_url(self::REVIEW_URL); ?>">
+
+            <button type="button" class="aacb-review-nudge__close" aria-label="<?php esc_attr_e('Close', 'allaccessible'); ?>">×</button>
 
             <div class="aacb-nudge-step" data-step="sentiment">
-                <p style="font-size:14px;line-height:1.6;margin:0.5em 0;">
+                <p class="aacb-review-nudge__title">
                     <strong><?php esc_html_e('How\'s your experience with AllAccessible so far?', 'allaccessible'); ?></strong>
                 </p>
-                <p style="margin:0.5em 0 1em;">
-                    <button type="button" class="button button-primary aacb-nudge-sentiment" data-sentiment="good">
+                <p class="aacb-review-nudge__actions">
+                    <button type="button" class="aacx-v2__btn aacx-v2__btn--primary aacx-v2__btn--sm aacb-nudge-sentiment" data-sentiment="good">
                         <?php esc_html_e('Great 😊', 'allaccessible'); ?>
                     </button>
-                    <button type="button" class="button aacb-nudge-sentiment" data-sentiment="bad" style="margin-left:6px;">
+                    <button type="button" class="aacx-v2__btn aacx-v2__btn--secondary aacx-v2__btn--sm aacb-nudge-sentiment" data-sentiment="bad">
                         <?php esc_html_e('Could be better', 'allaccessible'); ?>
                     </button>
-                    <button type="button" class="button-link aacb-nudge-snooze" style="margin-left:10px;color:#646970;">
+                    <button type="button" class="aacx-v2__btn aacx-v2__btn--ghost aacx-v2__btn--sm aacb-nudge-snooze">
                         <?php esc_html_e('Maybe later', 'allaccessible'); ?>
                     </button>
                 </p>
@@ -102,16 +147,16 @@ final class AllAccessible_ReviewNudge {
 
             <!-- STEP 2A: happy → review CTA -->
             <div class="aacb-nudge-step" data-step="happy" hidden>
-                <p style="font-size:14px;line-height:1.6;margin:0.5em 0;">
+                <p class="aacb-review-nudge__title">
                     <strong><?php esc_html_e('That\'s wonderful to hear!', 'allaccessible'); ?></strong>
                     <?php esc_html_e('A quick review on WordPress.org helps other site owners find us — it takes about 30 seconds and means a lot.', 'allaccessible'); ?>
                 </p>
-                <p style="margin:0.5em 0 1em;">
+                <p class="aacb-review-nudge__actions">
                     <a href="<?php echo esc_url(self::REVIEW_URL); ?>" target="_blank" rel="noopener"
-                       class="button button-primary aacb-nudge-review">
+                       class="aacx-v2__btn aacx-v2__btn--primary aacx-v2__btn--sm aacb-nudge-review">
                         <?php esc_html_e('Leave a review', 'allaccessible'); ?> ★
                     </a>
-                    <button type="button" class="button aacb-nudge-already">
+                    <button type="button" class="aacx-v2__btn aacx-v2__btn--secondary aacx-v2__btn--sm aacb-nudge-already">
                         <?php esc_html_e('I already did', 'allaccessible'); ?>
                     </button>
                 </p>
@@ -119,20 +164,21 @@ final class AllAccessible_ReviewNudge {
 
             <!-- STEP 2B: unhappy → inline feedback form (no navigation) -->
             <div class="aacb-nudge-step" data-step="unhappy" hidden>
-                <p style="font-size:14px;line-height:1.6;margin:0.5em 0;">
+                <p class="aacb-review-nudge__title">
                     <strong><?php esc_html_e('Sorry to hear that — we\'d like to make it right.', 'allaccessible'); ?></strong>
                     <?php esc_html_e('Tell us what\'s not working and we\'ll follow up. This goes straight to our team.', 'allaccessible'); ?>
                 </p>
                 <p style="margin:0.5em 0;">
                     <textarea class="aacb-nudge-comment" rows="3" style="width:100%;max-width:560px;"
+                              aria-label="<?php esc_attr_e('What could be better?', 'allaccessible'); ?>"
                               placeholder="<?php esc_attr_e('What could be better?', 'allaccessible'); ?>"></textarea>
                 </p>
-                <p style="margin:0.5em 0 1em;">
-                    <button type="button" class="button button-primary aacb-nudge-send-feedback">
+                <p class="aacb-review-nudge__actions">
+                    <button type="button" class="aacx-v2__btn aacx-v2__btn--primary aacx-v2__btn--sm aacb-nudge-send-feedback">
                         <?php esc_html_e('Send feedback', 'allaccessible'); ?>
                     </button>
                     <a href="<?php echo esc_url(AACB_SUPPORT); ?>" target="_blank" rel="noopener"
-                       class="button" style="margin-left:6px;">
+                       class="aacx-v2__btn aacx-v2__btn--secondary aacx-v2__btn--sm">
                         <?php esc_html_e('Contact support', 'allaccessible'); ?>
                     </a>
                 </p>
@@ -140,7 +186,7 @@ final class AllAccessible_ReviewNudge {
 
             <!-- STEP 3: thank-you (shown after feedback sent or already-reviewed) -->
             <div class="aacb-nudge-step" data-step="thanks" hidden>
-                <p style="font-size:14px;line-height:1.6;margin:0.5em 0 1em;">
+                <p class="aacb-review-nudge__title">
                     <strong><?php esc_html_e('Thank you — we appreciate you.', 'allaccessible'); ?></strong>
                 </p>
             </div>
@@ -155,15 +201,17 @@ final class AllAccessible_ReviewNudge {
                 fd.append('action', '<?php echo esc_js(self::AJAX_ACTION); ?>');
                 fd.append('_ajax_nonce', box.dataset.nonce);
                 Object.keys(payload).forEach(function(k){ fd.append(k, payload[k]); });
-                return fetch(box.dataset.ajax, {method:'POST', credentials:'same-origin', body:fd}).catch(function(){});
+                return fetch(box.dataset.ajax, {method:'POST', credentials:'same-origin', keepalive:true, body:fd}).catch(function(){});
             }
             function showStep(name){
                 box.querySelectorAll('.aacb-nudge-step').forEach(function(el){
                     el.hidden = (el.dataset.step !== name);
                 });
             }
+            function hide(){ box.hidden = true; }
 
-            // Step 1 — sentiment branch
+            // Step 1: any answer ends the nudge for this user (server marks
+            // done); the follow-up step still shows on this view.
             box.querySelectorAll('.aacb-nudge-sentiment').forEach(function(btn){
                 btn.addEventListener('click', function(){
                     var s = btn.dataset.sentiment;
@@ -172,14 +220,20 @@ final class AllAccessible_ReviewNudge {
                 });
             });
 
-            // "Maybe later" — snooze 14d
+            // "Maybe later": snooze 30 days once; a second time ends it.
             var snooze = box.querySelector('.aacb-nudge-snooze');
             if (snooze) snooze.addEventListener('click', function(){
                 send({ nudge_act: 'snooze' });
-                box.style.display = 'none';
+                hide();
             });
 
-            // Happy → review link (marks done) / already did
+            var close = box.querySelector('.aacb-review-nudge__close');
+            if (close) close.addEventListener('click', function(){
+                send({ nudge_act: 'close' });
+                hide();
+            });
+
+            // Happy → review link / already did
             var review = box.querySelector('.aacb-nudge-review');
             if (review) review.addEventListener('click', function(){
                 send({ nudge_act: 'review' }); // link opens via anchor default
@@ -188,7 +242,7 @@ final class AllAccessible_ReviewNudge {
             if (already) already.addEventListener('click', function(){
                 send({ nudge_act: 'done' });
                 showStep('thanks');
-                setTimeout(function(){ box.style.display = 'none'; }, 2500);
+                setTimeout(hide, 2500);
             });
 
             // Unhappy → inline feedback to existing wp-feedback endpoint
@@ -199,13 +253,8 @@ final class AllAccessible_ReviewNudge {
                 sendFb.disabled = true;
                 send({ nudge_act: 'feedback', comment: comment }).then(function(){
                     showStep('thanks');
-                    setTimeout(function(){ box.style.display = 'none'; }, 2500);
+                    setTimeout(hide, 2500);
                 });
-            });
-
-            // WP native × = snooze (forgiving, re-asks in 14d)
-            box.addEventListener('click', function(e){
-                if (e.target.classList.contains('notice-dismiss')) send({ nudge_act: 'snooze' });
             });
         })();
         </script>
@@ -218,39 +267,27 @@ final class AllAccessible_ReviewNudge {
         }
         check_ajax_referer(self::AJAX_ACTION);
 
-        $act   = isset($_POST['nudge_act']) ? sanitize_key($_POST['nudge_act']) : '';
-        $state = (array) get_option(self::OPTION, array());
-
-        switch ($act) {
-            case 'sentiment':
-                // Record sentiment for analytics; don't mark done yet —
-                // the user still has a step-2 action to take.
-                $state['sentiment'] = sanitize_key($_POST['sentiment'] ?? '');
-                $state['sentiment_at'] = time();
-                $moment = get_option(self::MOMENT_OPT);
-                $state['moment_kind'] = is_array($moment) ? ($moment['kind'] ?? '') : '';
-                break;
-
-            case 'review':   // clicked the wp.org review link
-            case 'done':     // "I already did"
-                $state['done'] = true;
-                break;
-
-            case 'feedback':
-                $state['done'] = true;
-                $comment = isset($_POST['comment']) ? sanitize_textarea_field($_POST['comment']) : '';
-                self::relay_feedback($comment);
-                break;
-
-            case 'snooze':
-                $state['snooze_until'] = time() + self::SNOOZE_DAYS * DAY_IN_SECONDS;
-                break;
-
-            default:
-                wp_send_json_error(array('message' => 'unknown action'), 400);
+        $act = isset($_POST['nudge_act']) ? sanitize_key($_POST['nudge_act']) : '';
+        if (!in_array($act, array('sentiment', 'review', 'done', 'feedback', 'close', 'snooze'), true)) {
+            wp_send_json_error(array('message' => 'unknown action'), 400);
         }
 
-        update_option(self::OPTION, $state, false);
+        $user_id = get_current_user_id();
+        $state   = self::user_state();
+        if ($act === 'sentiment') {
+            // Recorded for analytics.
+            $state['sentiment']    = sanitize_key($_POST['sentiment'] ?? '');
+            $state['sentiment_at'] = time();
+            $moment = get_option(self::MOMENT_OPT);
+            $state['moment_kind'] = is_array($moment) ? ($moment['kind'] ?? '') : '';
+        }
+        if ($act === 'feedback') {
+            $comment = isset($_POST['comment']) ? sanitize_textarea_field(wp_unslash($_POST['comment'])) : '';
+            self::relay_feedback($comment);
+        }
+        $state = self::next_state($state, $act, time());
+
+        update_user_meta($user_id, self::OPTION, $state);
         wp_send_json_success(array('act' => $act));
     }
 
