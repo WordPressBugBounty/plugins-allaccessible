@@ -265,7 +265,10 @@ class AllAccessible_SettingsPage {
             $features_list = $site_options['features'];
         }
         $has_agentic    = in_array('agentic_fixes_approve', $features_list, true);
-        $is_legacy_v1   = ($account_tier === 'legacy') || ($has_account && !$has_agentic && $is_paid_tier);
+        // 2.2.4: gate on the feature, not the tier name. Moved legacy sites keep
+        
+        $is_legacy_v1   = $has_account && $is_paid_tier
+                       && AllAccessible_AgenticGate::shows_original_widget_prompt($account_tier, $features_list);
         $has_reports    = in_array('reports_export', $features_list, true)
                        || in_array('pdf_export',     $features_list, true);
         // Deep-link site token from /validate. Used for app-side links
@@ -501,14 +504,14 @@ class AllAccessible_SettingsPage {
                         <div style="flex: 1;">
                             <div style="display: flex; align-items: center; gap: var(--aacx-space-2); margin-bottom: var(--aacx-space-1);">
                                 <span class="aacx-v2__ai-badge"><?php esc_html_e('AllAccessible AI', 'allaccessible'); ?></span>
-                                <strong><?php esc_html_e('Upgrade to unlock Agentic Fixes', 'allaccessible'); ?></strong>
+                                <strong><?php esc_html_e('Move to the current widget to unlock Agentic Fixes', 'allaccessible'); ?></strong>
                             </div>
                             <p style="font-size: var(--aacx-text-sm); margin: 0;">
-                                <?php esc_html_e('Your current plan uses the legacy AllAccessible widget, which predates agentic AI remediation. Upgrade to the current plan tier to unlock auto-suggested fixes, larger pageview caps, and the full AllAccessible AI feature set.', 'allaccessible'); ?>
+                                <?php esc_html_e('Your site still runs the original AllAccessible widget, which predates agentic AI remediation. Move to the current widget, at your current price, to get fixes your AllAccessible agents suggest and your team approves.', 'allaccessible'); ?>
                             </p>
                         </div>
                         <a href="<?php echo esc_url($migration_url); ?>" target="_blank" rel="noopener" class="aacx-v2__btn aacx-v2__btn--primary" style="flex-shrink: 0;">
-                            <?php esc_html_e('Upgrade plan', 'allaccessible'); ?>
+                            <?php esc_html_e('See your options', 'allaccessible'); ?>
                             <span aria-hidden="true">→</span>
                         </a>
                     </div>
@@ -556,15 +559,15 @@ class AllAccessible_SettingsPage {
                                     <span class="aacx-v2__badge aacx-v2__badge--primary" style="margin-bottom: var(--aacx-space-2);">
                                         <?php esc_html_e('Legacy widget', 'allaccessible'); ?>
                                     </span>
-                                    <h3 style="margin-top: var(--aacx-space-1);"><?php esc_html_e('Agentic Fixes not available on your plan', 'allaccessible'); ?></h3>
+                                    <h3 style="margin-top: var(--aacx-space-1);"><?php esc_html_e('Agentic Fixes needs the current widget', 'allaccessible'); ?></h3>
                                 </div>
                             </div>
                             <div class="aacx-v2__card-body">
                                 <p style="color: var(--aacx-text); margin-bottom: var(--aacx-space-4);">
-                                    <?php esc_html_e('The legacy AllAccessible widget keeps running, but the agentic AI remediation pipeline requires a current plan tier. Upgrade to bring auto-suggested fixes, larger pageview caps, and continuous accessibility scoring to this site.', 'allaccessible'); ?>
+                                    <?php esc_html_e('The original AllAccessible widget does not run agentic AI remediation. Move to the current widget, at your current price, to get fixes your AllAccessible agents suggest and your team approves.', 'allaccessible'); ?>
                                 </p>
                                 <a href="<?php echo esc_url($migration_url); ?>" target="_blank" rel="noopener" class="aacx-v2__btn aacx-v2__btn--primary">
-                                    <?php esc_html_e('See upgrade options', 'allaccessible'); ?>
+                                    <?php esc_html_e('See your options', 'allaccessible'); ?>
                                     <span aria-hidden="true">→</span>
                                 </a>
                             </div>

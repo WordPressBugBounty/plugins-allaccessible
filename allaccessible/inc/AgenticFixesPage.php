@@ -78,7 +78,9 @@ final class AllAccessible_AgenticFixes_Page {
             $features_list = $site_options_obj->features;
         }
         $has_agentic   = in_array('agentic_fixes_approve', $features_list, true);
-        $is_legacy_v1  = ($tier === 'legacy') || (!$has_agentic && !$isFree);
+        // 2.2.4: gate on the feature, not the tier name. Moved legacy sites keep
+        
+        $is_legacy_v1  = AllAccessible_AgenticGate::shows_original_widget_prompt($tier, $features_list);
 
         AllAccessible_Debug::console('AgenticFixesPage', array(
             'status_tab'         => $status,
@@ -793,7 +795,7 @@ final class AllAccessible_AgenticFixes_Page {
                     <span class="aacx-v2__badge aacx-v2__badge--primary"><?php esc_html_e('Legacy widget', 'allaccessible'); ?></span>
                   </div>
                   <p class="aacx-v2__page-desc">
-                    <?php esc_html_e('Agentic AI remediation is not available on your current plan.', 'allaccessible'); ?>
+                    <?php esc_html_e('Agentic AI remediation is not available on the original widget.', 'allaccessible'); ?>
                   </p>
                 </div>
               </header>
@@ -805,21 +807,19 @@ final class AllAccessible_AgenticFixes_Page {
                     <span class="aacx-v2__ai-badge" style="margin-bottom: var(--aacx-space-2); display: inline-flex;">
                       <?php esc_html_e('AllAccessible AI', 'allaccessible'); ?>
                     </span>
-                    <h3 style="margin-top: var(--aacx-space-1);"><?php esc_html_e('Upgrade to unlock Agentic Fixes', 'allaccessible'); ?></h3>
+                    <h3 style="margin-top: var(--aacx-space-1);"><?php esc_html_e('Move to the current widget to unlock Agentic Fixes', 'allaccessible'); ?></h3>
                   </div>
                 </div>
                 <div class="aacx-v2__card-body">
                   <p style="color: var(--aacx-text); margin-bottom: var(--aacx-space-4);">
-                    <?php esc_html_e('Your site runs the legacy AllAccessible widget, which predates agentic AI remediation. The widget keeps working as-is, but upgrading to the current plan tier unlocks:', 'allaccessible'); ?>
+                    <?php esc_html_e('Your site still runs the original AllAccessible widget, which predates agentic AI remediation. Moving to the current widget keeps your current price and unlocks:', 'allaccessible'); ?>
                   </p>
                   <ul style="margin: 0 0 var(--aacx-space-5); padding-left: var(--aacx-space-5); display: grid; gap: var(--aacx-space-2); font-size: var(--aacx-text-sm); color: var(--aacx-text);">
                     <li><?php esc_html_e('Human-in-the-loop agentic AI remediation — agents propose fixes, your team approves.', 'allaccessible'); ?></li>
-                    <li><?php esc_html_e('Continuous accessibility scoring with site-level coverage tracking.', 'allaccessible'); ?></li>
-                    <li><?php esc_html_e('Higher monthly pageview caps and AllAccessible AI alt text generation.', 'allaccessible'); ?></li>
-                    <li><?php esc_html_e('Image AI manager, per-page audit scores in the WordPress editor, and downloadable WCAG / VPAT reports.', 'allaccessible'); ?></li>
+                    <li><?php esc_html_e('The Image AI manager and AllAccessible AI alt text for your images.', 'allaccessible'); ?></li>
                   </ul>
                   <a href="<?php echo esc_url($upgrade_url); ?>" target="_blank" rel="noopener" class="aacx-v2__btn aacx-v2__btn--primary aacx-v2__btn--lg">
-                    <?php esc_html_e('See upgrade options', 'allaccessible'); ?>
+                    <?php esc_html_e('See your options', 'allaccessible'); ?>
                     <span aria-hidden="true">→</span>
                   </a>
                 </div>

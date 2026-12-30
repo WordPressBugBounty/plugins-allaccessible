@@ -3,7 +3,7 @@
 Plugin Name: AllAccessible
 Plugin URI: https://www.allaccessible.org/platform/wordpress/
 Description: Accessibility for WordPress that lands in your pages. A customizable visitor widget on every plan, plus AllAccessible agents that scan your site, draft WCAG fixes, and apply them only after you approve.
-Version: 2.2.3
+Version: 2.2.4
 Requires at least: 5.5
 Requires PHP: 7.4
 Author: AllAccessible Team
@@ -108,6 +108,7 @@ aacb_require_if_exists('inc/api/CredentialChallenge.php');
 aacb_require_if_exists('inc/TierGate.php');
 aacb_require_if_exists('inc/ContextInjector.php');
 aacb_require_if_exists('inc/AgenticFixes/Labels.php');
+aacb_require_if_exists('inc/AgenticFixes/Gate.php');
 aacb_require_if_exists('inc/AgenticFixesDashboardWidget.php');
 aacb_require_if_exists('inc/AgenticFixesPage.php');
 aacb_require_if_exists('inc/ImageManagerPage.php');

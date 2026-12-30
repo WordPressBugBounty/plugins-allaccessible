@@ -6,7 +6,7 @@ Tags: accessibility, wcag, ada, accessibility widget, eaa
 Requires at least: 5.5
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 2.2.3
+Stable tag: 2.2.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -41,7 +41,7 @@ Boost your website's accessibility with AllAccessible's extensive features:
 AllAccessible helps you work toward the accessibility guidelines referenced by major standards, including:
 
 • ADA (Americans with Disabilities Act)
-• WCAG 2.0, 2.1, & 2.2 (Level AA/AAA)
+• WCAG 2.2 Level AA (default scan; WCAG 2.0 and 2.1 selectable)
 • Section 508 (U.S. Federal Standard)
 • European Accessibility Act (EAA EN 301 549)
 • Ontario AODA & Canada ACA
@@ -156,7 +156,7 @@ We allow for unlimited subdomains, so one license can be applied to all of your 
 
 = Does AllAccessible help with WCAG and ADA accessibility? =
 
-Yes. AllAccessible checks your pages against a broad set of WCAG 2.0, 2.1, and 2.2 success criteria (Level AA/AAA) and surfaces a per-page accessibility score right inside the WordPress editor and on your Posts/Pages lists. Premium plans add agentic AI remediation that drafts suggested fixes for detected issues — you review and approve each one before it goes live. AllAccessible's checks also align with ADA, Section 508, and European Accessibility Act (EAA / EN 301 549) guidance. Accessibility depends on your content and how the standards apply to your site, so AllAccessible is a tool to help you improve and monitor it — not a one-click guarantee.
+Yes. AllAccessible checks your pages against WCAG 2.2 Level AA success criteria by default (you can choose WCAG 2.0 or 2.1) and surfaces a per-page accessibility score right inside the WordPress editor and on your Posts/Pages lists. Premium plans add agentic AI remediation that drafts suggested fixes for detected issues — you review and approve each one before it goes live. AllAccessible's checks also align with ADA, Section 508, and European Accessibility Act (EAA / EN 301 549) guidance. Accessibility depends on your content and how the standards apply to your site, so AllAccessible is a tool to help you improve and monitor it — not a one-click guarantee.
 
 = Does the AI write image alt text automatically? =
 
@@ -251,6 +251,10 @@ The free accessibility widget runs entirely in the visitor's browser and adjusts
 == Changelog ==
 
 
+
+= 2.2.4 =
+* Sites moved to the current widget now see Agentic Fixes and the Image AI manager instead of an upgrade prompt.
+* The usage notice now appears only when features are actually paused.
 
 = 2.2.3 =
 * Fixes and improvements to setup and the dashboard.

@@ -296,6 +296,13 @@ class AllAccessible_ApiClient {
             return array();
         }
 
+        // Being over an allowance pauses nothing by itself. Features only pause
+        // once the account has been limited (capLimitedAt set by the server),
+        // so only then do we tell the site owner the widget is limited.
+        if (empty($site_options->capLimitedAt)) {
+            return array();
+        }
+
         if (isset($site_options->exceededLimits) && is_array($site_options->exceededLimits)) {
             return $site_options->exceededLimits;
         }

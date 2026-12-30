@@ -29,7 +29,8 @@ function aacb_render_smart_cta($site_options, $account_tier, $addon_url) {
         return;
     }
 
-    $exceeded = $site_options->exceeded ?? false;
+    // Only a limited account (capLimitedAt set by the server) has lost features.
+    $exceeded = !empty($site_options->capLimitedAt) && ($site_options->exceeded ?? false);
     $exceeded_limits = $site_options->exceededLimits ?? array();
     $usage = $site_options->usageSummary ?? null;
 
